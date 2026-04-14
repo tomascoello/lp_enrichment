@@ -1,0 +1,72 @@
+{
+  "site_name": "PitchBook",
+  "cdp_url": "http://127.0.0.1:9222",
+  "dedicated_profile_dir": "trials/authenticated_browser/chrome-profile",
+  "target_url": "https://my.pitchbook.com/profile/674295-76/limited-partner/profile",
+  "output_dir": "trials/authenticated_browser/output",
+  "page_load_timeout_seconds": 30,
+  "post_attach_wait_seconds": 2,
+  "auth": {
+    "authenticated_selector": "header nav, [data-testid='app-shell'], [data-testid='global-nav'], main",
+    "unauthenticated_url_substrings": [
+      "/login",
+      "/signin",
+      "/sign-in",
+      "/sso"
+    ]
+  },
+  "search": {
+    "input_selector": "#general-search-input",
+    "result_link_selectors": [
+      "[data-testid='dropdown'] [role='option']",
+      "[role='listbox'] [role='option']",
+      "[data-testid='page-result-card']",
+      "[data-testid='dropdown'] a[href*='/profile/']",
+      "[role='listbox'] a[href*='/profile/']"
+    ],
+    "results_timeout_seconds": 8,
+    "post_fill_wait_milliseconds": 1200,
+    "navigation_timeout_seconds": 8,
+    "post_click_wait_seconds": 3
+  },
+  "fields": [
+    {
+      "name": "display_name",
+      "kind": "title_prefix",
+      "delimiter": " - "
+    },
+    {
+      "name": "entity_type",
+      "kind": "url_slug_title_case",
+      "pattern": "/profile/[^/]+/([^/]+)/profile"
+    },
+    {
+      "name": "institution_type",
+      "kind": "regex_from_text",
+      "selectors": [
+        "main [data-testid='profile-description']",
+        "main section p",
+        "main p"
+      ],
+      "pattern": "\\bis a ([^.]+?)(?: based in| focused on| that |\\.|,)",
+      "group": 1
+    },
+    {
+      "name": "about_or_summary",
+      "kind": "text",
+      "selectors": [
+        "main [data-testid='profile-description']",
+        "main section p",
+        "main p"
+      ]
+    },
+    {
+      "name": "last_direct_investment_date",
+      "kind": "text",
+      "selectors": [
+        "table:has(th:has-text('Deal Date')) tbody tr:first-child td:first-child span",
+        "table:has(th:has-text('Deal Date')) tbody tr:first-child td:first-child"
+      ]
+    }
+  ]
+}

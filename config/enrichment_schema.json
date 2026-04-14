@@ -1,0 +1,89 @@
+{
+  "master_columns": [
+    "Entity Name",
+    "Website",
+    "Entity Type",
+    "LP / Adviser Role",
+    "Business Status",
+    "Impact Orientation",
+    "Deployment Status",
+    "Discretionary Capital Role",
+    "Research Relevance",
+    "Fund V Fit",
+    "Sources",
+    "Key Evidence / Rationale",
+    "AI Confidence",
+    "Notes",
+    "Processed At",
+    "Evidence File",
+    "Human Review Recommended",
+    "Review Notes"
+  ],
+  "enums": {
+    "Entity Type": [
+      "Asset Owner",
+      "Adviser / Consultant",
+      "Wealth Manager / Private Bank",
+      "Fund of Funds / Multi-Manager",
+      "Family Office",
+      "Foundation / Endowment",
+      "Pension",
+      "Insurance",
+      "GP / Fund Manager",
+      "Other",
+      "Unclear"
+    ],
+    "LP / Adviser Role": [
+      "Direct LP",
+      "Adviser / Gatekeeper",
+      "Both",
+      "Not Clear",
+      "Probably Not Relevant"
+    ],
+    "Business Status": [
+      "Active",
+      "Probably Active",
+      "Unclear",
+      "Probably Inactive",
+      "Inactive"
+    ],
+    "Impact Orientation": [
+      "Core Impact",
+      "Impact-Adjacent",
+      "No Explicit Impact, but Could Execute Client Mandate",
+      "No Visible Impact Focus",
+      "Unclear"
+    ],
+    "Deployment Status": [
+      "High Confidence Deploying",
+      "Possibly Deploying",
+      "Probably Not Deploying",
+      "Adviser / Non-Direct Deployer",
+      "Unclear"
+    ],
+    "Discretionary Capital Role": [
+      "Yes",
+      "No",
+      "Partial / Sometimes",
+      "Unclear"
+    ],
+    "Research Relevance": [
+      "High",
+      "Medium",
+      "Low",
+      "Unclear"
+    ],
+    "Fund V Fit": [
+      "High",
+      "Medium",
+      "Low",
+      "Too Early to Tell",
+      "Not Applicable"
+    ],
+    "AI Confidence": [
+      "High",
+      "Medium",
+      "Low"
+    ]
+  }
+}
