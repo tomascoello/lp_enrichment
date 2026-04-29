@@ -4,6 +4,12 @@ from .models import ClassificationDecision, EvidenceBundle, QAResult
 from .schema import CLASSIFICATION_FIELDS, ENUM_OPTIONS
 
 
+LP_COMMITMENT_SUPPORTING_VALUES = {
+    "Named external fund commitment found",
+    "General external-manager allocation evidence only",
+}
+
+
 def validate_decision(decision: ClassificationDecision) -> list[str]:
     """Local schema validation before or after model QA."""
     issues: list[str] = []
@@ -36,6 +42,12 @@ def apply_review_logic(decision: ClassificationDecision, bundle: EvidenceBundle,
         review = True
     if decision.values.get("LP / Adviser Role") in {"Both", "Not Clear"}:
         notes.append("LP versus adviser role is not fully resolved.")
+        review = True
+    if (
+        decision.values.get("LP / Adviser Role") == "Direct LP"
+        and decision.values.get("LP Commitment Evidence") not in LP_COMMITMENT_SUPPORTING_VALUES
+    ):
+        notes.append("Direct LP classification lacks named commitment or external-manager allocation evidence.")
         review = True
     if len(bundle.evidence) < 2:
         notes.append("Evidence set is thin; review recommended.")

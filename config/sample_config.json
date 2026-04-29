@@ -36,8 +36,14 @@
     }
   },
   "sources": {},
-  "pitchbook": {
+  "commitment_probe": {
     "enabled": true,
+    "max_queries": 3,
+    "max_results_per_query": 3,
+    "max_fetches": 2
+  },
+  "pitchbook": {
+    "enabled": false,
     "metrics_path": "data/output/pitchbook_metrics.csv",
     "script_path": "trials/authenticated_browser/pitchbook_search_trial.py",
     "config_path": "trials/authenticated_browser/config.json",

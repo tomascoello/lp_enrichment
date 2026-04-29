@@ -117,6 +117,10 @@ Key settings:
 - `max_search_rounds`: bounded number of agentic search rounds
 - `max_pages_fetched_total`: bounded total page fetches per entity in agentic mode
 - `pricing_usd_per_1m_tokens`: optional per-model pricing assumptions used to estimate cost in the metrics CSV
+- `commitment_probe.enabled`: turn on a small extra search pass when a promising row has no named commitments
+- `commitment_probe.max_queries`: cap commitment-specific search queries per triggered row
+- `commitment_probe.max_results_per_query`: cap search results reviewed per commitment query
+- `commitment_probe.max_fetches`: cap extra page fetches from commitment-probe results
 - `pitchbook.enabled`: turn on the secondary PitchBook enrichment gate
 - `pitchbook.metrics_path`: append-only metrics CSV for the PitchBook stage
 - `pitchbook.script_path`: standalone attached-browser search trial script
@@ -156,6 +160,56 @@ Tradeoffs and limitations of using OpenAI web search in this pipeline:
 - Result selection is model-mediated, so exact rankings can vary across runs.
 - The search output is still only a discovery layer; the pipeline should keep fetching the underlying pages and saving structured evidence separately.
 - Availability depends on the selected Responses model supporting the web search tool.
+
+## How To Run The Flow
+
+1. Install the project and runtime dependencies:
+
+```powershell
+pip install -e .
+pip install openai openpyxl requests python-dotenv
+```
+
+2. Configure environment variables. Either set them in the shell or copy [.env.example](/C:/Users/tomas/Documents/4.%20Haas/1.%20School/2.%20Spring%202026/5.%20Haas%20Study%20-%20Third%20Sphere/lp_search_workflow/.env.example) to `.env` and fill in your values:
+
+```powershell
+$env:OPENAI_API_KEY = "your-api-key"
+$env:LP_ENRICHMENT_MODEL = "gpt-4.1-mini"
+$env:LP_ENRICHMENT_QA_MODEL = "gpt-4.1-mini"
+$env:LP_ENRICHMENT_SEARCH_MODEL = "gpt-5.4-mini"
+$env:LP_ENRICHMENT_EVIDENCE_MODEL = "gpt-4.1-mini"
+```
+
+3. Update [config/sample_config.json](/C:/Users/tomas/Documents/4.%20Haas/1.%20School/2.%20Spring%202026/5.%20Haas%20Study%20-%20Third%20Sphere/lp_search_workflow/config/sample_config.json) so the paths match the spreadsheet you want to process. At minimum, confirm:
+
+- `input_path`
+- `output_path`
+- `evidence_dir`
+- `log_dir`
+- `metrics_path`
+
+4. Run the full enrichment flow:
+
+```powershell
+python main.py process --config config/sample_config.json
+```
+
+This command reads the configured input spreadsheet, collects or reuses cached evidence, runs classification plus QA, and writes the enriched spreadsheet to the configured `output_path`.
+
+5. Review the outputs:
+
+- Enriched spreadsheet: `output_path` from the config
+- Evidence cache: `evidence_dir` from the config
+- Run logs: `log_dir` from the config
+- Run metrics: [data/output/run_metrics.csv](/C:/Users/tomas/Documents/4.%20Haas/1.%20School/2.%20Spring%202026/5.%20Haas%20Study%20-%20Third%20Sphere/lp_search_workflow/data/output/run_metrics.csv)
+
+Useful variants:
+
+- Process one entity: `python main.py process --config config/sample_config.json --entity-name "North Star Family Office"`
+- Process a slice of rows: `python main.py process --config config/sample_config.json --row-range 10:25`
+- Refresh evidence instead of using cached JSON: `python main.py process --config config/sample_config.json --refresh-evidence`
+- Collect evidence without writing spreadsheet output: `python main.py collect-evidence --config config/sample_config.json`
+- Dry run with mock LLM mode: set `LP_ENRICHMENT_USE_MOCK_LLM=1`, then run `python main.py process --config config/sample_config.json --dry-run`
 
 ## Conditional PitchBook Stage
 
@@ -198,6 +252,87 @@ The current PitchBook field set is intentionally narrow:
 - `last_direct_investment_date`
 
 PitchBook evidence is merged into the entity evidence bundle with provenance preserved. It is allowed to refresh structural identity and activity fields, but it does not fully re-drive broader strategic fields like Fund V Fit or relationship priority by itself.
+
+### Commitment Probe
+
+The commitment probe is a cheap fallback for rows that look promising but still have `Specific LP Commitments Found` as `None found` or `Unclear` after the first classification. It does not replace the main evidence pass and does not try to build a complete LP portfolio.
+
+When triggered, it runs a few commitment-specific public searches such as:
+
+```text
+"{Entity Name}" "committed" "Fund"
+"{Entity Name}" "limited partner" "Fund"
+"{Entity Name}" site:impactalpha.com "Fund"
+```
+
+It reviews only a small capped result set, fetches at most a few high-signal pages, appends useful commitment evidence to the evidence bundle, and re-runs classification once so the new commitment columns can be populated. In mock LLM mode, the probe is skipped to avoid accidental live search calls.
+
+### Running The PitchBook Browser Endpoint
+
+The PitchBook stage attaches to an already-open Chrome session over Chrome DevTools Protocol at `http://127.0.0.1:9222`. The pipeline does not log in for you. You must launch a dedicated Chrome profile, log into PitchBook manually, and leave that browser window open while the enrichment command runs.
+
+1. Close any Chrome window already using the dedicated trial profile.
+
+2. From PowerShell, launch Chrome with remote debugging enabled:
+
+```powershell
+& "C:\Program Files\Google\Chrome\Application\chrome.exe" `
+  --remote-debugging-port=9222 `
+  --user-data-dir="C:\Users\tomas\Documents\4. Haas\1. School\2. Spring 2026\5. Haas Study - Third Sphere\lp_search_workflow\trials\authenticated_browser\chrome-profile"
+```
+
+If Chrome is installed somewhere else, change only the Chrome executable path. Keep the `--remote-debugging-port=9222` value unless you also update `trials/authenticated_browser/config.json`.
+
+3. In that dedicated Chrome window, manually log into PitchBook and complete any SSO, MFA, or Cloudflare checks.
+
+4. Open a known PitchBook profile page in that same window and confirm it renders normally:
+
+```text
+https://my.pitchbook.com/profile/674295-76/limited-partner/profile
+```
+
+5. Confirm the local browser endpoint is reachable:
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:9222/json/version
+```
+
+This should return JSON with browser/websocket metadata. If it fails with `ECONNREFUSED` or a connection error, the pipeline cannot access PitchBook.
+
+6. If you have not already created the trial config, run:
+
+```powershell
+Copy-Item trials/authenticated_browser/config.example.json trials/authenticated_browser/config.json
+```
+
+7. Validate the attached-browser search trial before running the full enrichment pipeline:
+
+```powershell
+uv run python trials/authenticated_browser/pitchbook_search_trial.py --config trials/authenticated_browser/config.json --entity-name "Aerion Capital"
+```
+
+The trial should write a success artifact under `trials/authenticated_browser/output`. If it writes a failure artifact, inspect the saved `failure.json`, `page.png`, and `page.html` before relying on PitchBook inside the main pipeline.
+
+8. Make sure PitchBook is enabled in the config used by the pipeline:
+
+```json
+"pitchbook": {
+  "enabled": true
+}
+```
+
+9. Run the enrichment command while the authenticated Chrome window remains open:
+
+```powershell
+uv run python main.py process --config config/sample_config.json --row-index 369 --refresh-evidence --output data/output/commitment_smoke_test.csv
+```
+
+Common failure modes:
+
+- `connect ECONNREFUSED 127.0.0.1:9222`: Chrome was not launched with `--remote-debugging-port=9222`, the window was closed, or another port is configured.
+- Login/sign-in page appears in artifacts: the dedicated Chrome profile is not authenticated; log into PitchBook again in that same Chrome window.
+- No safe candidate match: PitchBook search returned ambiguous or no results; review the candidate list in the failure artifact.
+- Selector failures: PitchBook changed the page DOM; update `trials/authenticated_browser/config.json` or the trial selectors.
 
 ## CLI Usage
 

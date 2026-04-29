@@ -150,6 +150,12 @@ Rules:
 - Fund V Fit = plausibility as a Fund V-relevant LP, allocator, or gatekeeper target for this specific project.
 - Research Relevance and Fund V Fit are separate.
 - Fund V Fit = High requires plausible LP / allocator / gatekeeper fit, not just active investing.
+- Specific LP Commitments Found = every named external fund or vehicle commitment found in the available evidence, formatted as a semicolon-separated list.
+- Do not abbreviate the commitments list with "+ more"; if evidence names multiple commitments, list all named commitments found in the evidence.
+- If no named external fund or vehicle commitment appears in the evidence, use "None found"; if the evidence hints at commitments but cannot name them, use "Unclear".
+- LP Commitment Evidence = evidence strength for LP-style commitments, separate from Impact Orientation.
+- Impact DDQ Signal = cautious signal of likely impact measurement, reporting, or impact diligence expectations; do not claim a formal DDQ unless the evidence supports it.
+- Do not perform or imply exhaustive commitment research; only classify and summarize commitments already visible in the evidence block.
 - AI Confidence = confidence in both the factual evidence and the taxonomy mapping. High only when both are clean.
 - If an official source explicitly says the entity invests directly, allocates capital, operates funds or vehicles, or shows portfolio activity, that can support High Confidence Deploying from one high-signal official source.
 - Official source primarily means the official website, official subpages, or official press releases. LinkedIn can support interpretation but should not usually trigger the strongest deterministic overrides by itself.
@@ -166,7 +172,10 @@ Evidence:
 
 def _qa_prompt(row: MasterRow, bundle: EvidenceBundle, decision: ClassificationDecision) -> str:
     evidence_lines = [f"[{item.evidence_id}] {item.source_label} | {item.url} | {item.snippet}" for item in bundle.evidence]
-    decision_lines = [f"{field}: {value} | {decision.reasons[field]}" for field, value in decision.values.items()]
+    decision_lines = [
+        f"{field}: {value} | {decision.reasons.get(field, 'Captured output field without separate rationale.')}"
+        for field, value in decision.values.items()
+    ]
     return f"""
 Review this LP enrichment classification for support, caution, and schema consistency.
 
@@ -199,11 +208,14 @@ def _parse_classification_payload(payload: dict[str, Any]) -> ClassificationDeci
         "discretionary_capital_role": "Discretionary Capital Role",
         "research_relevance": "Research Relevance",
         "fund_v_fit": "Fund V Fit",
+        "lp_commitment_evidence": "LP Commitment Evidence",
+        "impact_ddq_signal": "Impact DDQ Signal",
     }
     for payload_key, field_name in field_map.items():
         entry = payload[payload_key]
         values[field_name] = str(entry["value"])
         reasons[field_name] = str(entry["reason"])
+    values["Specific LP Commitments Found"] = str(payload["specific_lp_commitments_found"])
     return ClassificationDecision(
         archetype=str(payload["archetype"]),
         values=values,
@@ -262,6 +274,24 @@ def _mock_classification(row: MasterRow, bundle: EvidenceBundle) -> Classificati
     relevance = "High" if "climate" in snippets or "energy transition" in snippets else "Medium" if bundle.evidence else "Unclear"
     fit = "Medium" if role in {"Direct LP", "Adviser / Gatekeeper"} else "Low" if relevance in {"High", "Medium"} else "Too Early to Tell"
     confidence = "Low" if len(bundle.evidence) < 2 or entity_type == "Unclear" else "Medium"
+    named_commitment_tokens = ("fund i", "fund ii", "fund iii", "fund iv", "fund v", "ventures fund", "impact fund")
+    specific_commitments = "Unclear" if any(token in snippets for token in named_commitment_tokens) else "None found"
+    if "limited partner" in snippets or "invests in funds" in snippets or "external managers" in snippets:
+        lp_commitment_evidence = "General external-manager allocation evidence only"
+    elif specific_commitments == "Unclear":
+        lp_commitment_evidence = "Named external fund commitment found"
+    elif "direct investments" in snippets or "invests directly" in snippets or "portfolio companies" in snippets:
+        lp_commitment_evidence = "Only direct / balance-sheet investing found"
+    else:
+        lp_commitment_evidence = "No specific commitment found"
+    if "impact report" in snippets or "outcomes" in snippets or "measurement" in snippets or "program-related investment" in snippets or "pri" in snippets:
+        impact_ddq_signal = "Strong"
+    elif "impact" in snippets or "climate" in snippets or "sustainability" in snippets:
+        impact_ddq_signal = "Moderate"
+    elif bundle.evidence:
+        impact_ddq_signal = "Weak / Not Found"
+    else:
+        impact_ddq_signal = "Unclear"
 
     reasons = {
         "Entity Type": f"Public materials most clearly describe {row.entity_name} as a family office." if entity_type == "Family Office" else f"Public materials most clearly describe {row.entity_name} as a foundation or endowment." if entity_type == "Foundation / Endowment" else f"Public materials most clearly describe {row.entity_name} as an adviser or consultant." if entity_type == "Adviser / Consultant" else "Public sources do not cleanly identify the entity type.",
@@ -272,6 +302,8 @@ def _mock_classification(row: MasterRow, bundle: EvidenceBundle) -> Classificati
         "Discretionary Capital Role": "The sources suggest some discretion over capital allocation." if discretionary == "Yes" else "The sources indicate advisory execution without clear discretionary control." if discretionary == "No" else "The evidence does not clearly resolve the degree of discretionary capital control.",
         "Research Relevance": "The entity appears relevant enough for shortlist review based on the available public evidence." if relevance != "Unclear" else "The available evidence is too limited to assess research relevance confidently.",
         "Fund V Fit": "The entity could merit follow-up, but the current evidence is not strong enough for a high-fit conclusion." if fit in {"Medium", "Too Early to Tell"} else "The current evidence does not support fit for the fund.",
+        "LP Commitment Evidence": "The sampled evidence includes named fund-like commitments." if lp_commitment_evidence == "Named external fund commitment found" else "The sampled evidence supports general external-manager allocation but does not name specific commitments." if lp_commitment_evidence == "General external-manager allocation evidence only" else "The sampled evidence points to direct or balance-sheet investing rather than external fund commitments." if lp_commitment_evidence == "Only direct / balance-sheet investing found" else "The sampled evidence does not identify specific LP commitments.",
+        "Impact DDQ Signal": "The sampled evidence suggests rigorous impact measurement or reporting expectations." if impact_ddq_signal == "Strong" else "The sampled evidence suggests some impact diligence relevance but does not prove a formal DDQ." if impact_ddq_signal == "Moderate" else "The sampled evidence does not show meaningful impact diligence expectations." if impact_ddq_signal == "Weak / Not Found" else "The sampled evidence is insufficient to assess impact diligence expectations.",
     }
     return ClassificationDecision(
         archetype=archetype,
@@ -284,6 +316,9 @@ def _mock_classification(row: MasterRow, bundle: EvidenceBundle) -> Classificati
             "Discretionary Capital Role": discretionary,
             "Research Relevance": relevance,
             "Fund V Fit": fit,
+            "Specific LP Commitments Found": specific_commitments,
+            "LP Commitment Evidence": lp_commitment_evidence,
+            "Impact DDQ Signal": impact_ddq_signal,
         },
         reasons=reasons,
         ai_confidence=confidence,

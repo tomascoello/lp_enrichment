@@ -14,6 +14,9 @@ MASTER_COLUMNS: Final[list[str]] = [
     "Discretionary Capital Role",
     "Research Relevance",
     "Fund V Fit",
+    "Specific LP Commitments Found",
+    "LP Commitment Evidence",
+    "Impact DDQ Signal",
     "Sources",
     "Key Evidence / Rationale",
     "AI Confidence",
@@ -33,6 +36,8 @@ CLASSIFICATION_FIELDS: Final[list[str]] = [
     "Discretionary Capital Role",
     "Research Relevance",
     "Fund V Fit",
+    "LP Commitment Evidence",
+    "Impact DDQ Signal",
     "AI Confidence",
 ]
 
@@ -97,6 +102,14 @@ ENUM_OPTIONS: Final[dict[str, tuple[str, ...]]] = {
     ),
     "Research Relevance": ("High", "Medium", "Low", "Unclear"),
     "Fund V Fit": ("High", "Medium", "Low", "Too Early to Tell", "Not Applicable"),
+    "LP Commitment Evidence": (
+        "Named external fund commitment found",
+        "General external-manager allocation evidence only",
+        "Only direct / balance-sheet investing found",
+        "No specific commitment found",
+        "Unclear",
+    ),
+    "Impact DDQ Signal": ("Strong", "Moderate", "Weak / Not Found", "Unclear"),
     "AI Confidence": ("High", "Medium", "Low"),
 }
 
@@ -117,6 +130,9 @@ FIELD_DESCRIPTIONS: Final[dict[str, str]] = {
     "Discretionary Capital Role": "Whether the entity appears to exercise discretionary control over capital deployment.",
     "Research Relevance": "How useful the entity is for the broader research goal of understanding the impact-capital ecosystem and diligence expectations, separate from Fund V Fit.",
     "Fund V Fit": "Specific fit for this LP / allocator / gatekeeper project. High requires plausible LP, allocator, or gatekeeper relevance, not merely active investing.",
+    "Specific LP Commitments Found": "Named external fund or vehicle commitments found during the normal evidence pass. This is a lightweight captured-evidence field, not an exhaustive commitment database. Use a semicolon-separated list of every named commitment found in the available evidence, or use None found / Unclear.",
+    "LP Commitment Evidence": "How concrete the available evidence is that the entity has committed as an LP to external funds, managers, or vehicles. This measures evidence strength, not impact orientation.",
+    "Impact DDQ Signal": "Cautious signal that the entity likely uses impact measurement, reporting, or diligence expectations relevant to fundraising. This is inferred from available public evidence and is not proof of a formal DDQ.",
     "AI Confidence": "Confidence in both the factual evidence and the final taxonomy fit. High should be reserved for cases where both are clear and reconciliation was not materially ambiguous.",
 }
 
@@ -128,6 +144,29 @@ def classification_json_schema() -> dict[str, object]:
     for field_name in RATIONALE_FIELDS:
         enum_values = list(ENUM_OPTIONS[field_name])
         key = field_name.lower().replace(" / ", "_").replace(" ", "_")
+        properties[key] = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "value": {"type": "string", "enum": enum_values},
+                "reason": {"type": "string", "description": "One concise sentence explaining the evidence-based rationale for the selected value."},
+            },
+            "required": ["value", "reason"],
+            "description": FIELD_DESCRIPTIONS[field_name],
+        }
+        required.append(key)
+
+    properties["specific_lp_commitments_found"] = {
+        "type": "string",
+        "description": FIELD_DESCRIPTIONS["Specific LP Commitments Found"],
+    }
+    required.append("specific_lp_commitments_found")
+
+    for field_name, key in (
+        ("LP Commitment Evidence", "lp_commitment_evidence"),
+        ("Impact DDQ Signal", "impact_ddq_signal"),
+    ):
+        enum_values = list(ENUM_OPTIONS[field_name])
         properties[key] = {
             "type": "object",
             "additionalProperties": False,

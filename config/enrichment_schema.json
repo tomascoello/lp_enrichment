@@ -10,6 +10,9 @@
     "Discretionary Capital Role",
     "Research Relevance",
     "Fund V Fit",
+    "Specific LP Commitments Found",
+    "LP Commitment Evidence",
+    "Impact DDQ Signal",
     "Sources",
     "Key Evidence / Rationale",
     "AI Confidence",
@@ -79,6 +82,19 @@
       "Low",
       "Too Early to Tell",
       "Not Applicable"
+    ],
+    "LP Commitment Evidence": [
+      "Named external fund commitment found",
+      "General external-manager allocation evidence only",
+      "Only direct / balance-sheet investing found",
+      "No specific commitment found",
+      "Unclear"
+    ],
+    "Impact DDQ Signal": [
+      "Strong",
+      "Moderate",
+      "Weak / Not Found",
+      "Unclear"
     ],
     "AI Confidence": [
       "High",

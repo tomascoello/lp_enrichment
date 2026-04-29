@@ -84,6 +84,10 @@ def load_config(
         pitchbook_priority_source_fields=[str(item) for item in data.get("pitchbook", {}).get("priority_source_fields", ["Source List", "Source", "Priority Source", "Sponsor Priority"])],
         pitchbook_priority_source_values=[str(item) for item in data.get("pitchbook", {}).get("priority_source_values", [])],
         pitchbook_missing_field_targets=[str(item) for item in data.get("pitchbook", {}).get("missing_field_targets", ["Website", "Entity Type", "LP / Adviser Role", "Deployment Status"])],
+        commitment_probe_enabled=bool(data.get("commitment_probe", {}).get("enabled", True)),
+        commitment_probe_max_queries=int(data.get("commitment_probe", {}).get("max_queries", 3)),
+        commitment_probe_max_results_per_query=int(data.get("commitment_probe", {}).get("max_results_per_query", 3)),
+        commitment_probe_max_fetches=int(data.get("commitment_probe", {}).get("max_fetches", 2)),
     )
 
     runtime = {

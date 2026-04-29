@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .classification import build_output_values
+from .commitment_probe import CommitmentProbe
 from .evidence_pipeline import EvidenceCollector
 from .evidence_store import save_evidence_bundle
 from .io_master import SpreadsheetData, load_master_spreadsheet, write_enriched_rows
@@ -24,6 +25,7 @@ class EnrichmentPipeline:
         self.runtime_filters = runtime_filters
         self.spreadsheet: SpreadsheetData | None = None
         self.evidence_collector = EvidenceCollector(config)
+        self.commitment_probe = CommitmentProbe(config)
         self.llm = ResponsesClient(
             model=self.config.model,
             qa_model=self.config.qa_model,
@@ -160,6 +162,18 @@ class EnrichmentPipeline:
         evidence_path = Path(self.config.evidence_dir) / f"{bundle.normalized_entity_name}.json"
 
         preliminary_decision = self.llm.classify(row, bundle, metrics_tracker=metrics_tracker)
+        bundle, commitment_probe_added = self.commitment_probe.maybe_probe(row, bundle, preliminary_decision, metrics_tracker=metrics_tracker)
+        if commitment_probe_added:
+            save_evidence_bundle(
+                evidence_path,
+                row,
+                bundle.evidence,
+                canonical_website=bundle.website,
+                resolved_via=bundle.resolved_via,
+                warnings=bundle.warnings,
+                trace=bundle.trace,
+            )
+            preliminary_decision = self.llm.classify(row, bundle, metrics_tracker=metrics_tracker)
         preliminary_qa = self.llm.qa(row, bundle, preliminary_decision, metrics_tracker=metrics_tracker)
         pitchbook_lookup = maybe_run_pitchbook_lookup(row, bundle, preliminary_decision, preliminary_qa, self.config)
         bundle = merge_pitchbook_evidence(row, bundle, pitchbook_lookup)

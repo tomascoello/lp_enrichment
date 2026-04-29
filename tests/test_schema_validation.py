@@ -19,6 +19,9 @@ class SchemaValidationTests(unittest.TestCase):
                 "Discretionary Capital Role": "Yes",
                 "Research Relevance": "High",
                 "Fund V Fit": "Medium",
+                "Specific LP Commitments Found": "Example Climate Fund I",
+                "LP Commitment Evidence": "Named external fund commitment found",
+                "Impact DDQ Signal": "Moderate",
             },
             reasons={
                 "Entity Type": "Official materials describe the entity as a family office.",
@@ -29,6 +32,8 @@ class SchemaValidationTests(unittest.TestCase):
                 "Discretionary Capital Role": "The evidence indicates control over capital allocation.",
                 "Research Relevance": "The entity appears relevant for shortlist review.",
                 "Fund V Fit": "The public evidence supports a medium-fit starting point.",
+                "LP Commitment Evidence": "The evidence names an external fund commitment.",
+                "Impact DDQ Signal": "The evidence suggests some impact diligence relevance.",
             },
             ai_confidence="Medium",
             selected_source_ids=["1"],
@@ -49,6 +54,9 @@ class SchemaValidationTests(unittest.TestCase):
                 "Discretionary Capital Role": "Yes",
                 "Research Relevance": "High",
                 "Fund V Fit": "Medium",
+                "Specific LP Commitments Found": "Example Climate Fund I",
+                "LP Commitment Evidence": "Invalid evidence",
+                "Impact DDQ Signal": "Moderate",
             },
             reasons={field: "Reason." for field in [
                 "Entity Type",
@@ -59,6 +67,8 @@ class SchemaValidationTests(unittest.TestCase):
                 "Discretionary Capital Role",
                 "Research Relevance",
                 "Fund V Fit",
+                "LP Commitment Evidence",
+                "Impact DDQ Signal",
             ]},
             ai_confidence="Medium",
             selected_source_ids=["1"],
@@ -66,8 +76,9 @@ class SchemaValidationTests(unittest.TestCase):
         )
 
         issues = validate_decision(decision)
-        self.assertEqual(len(issues), 1)
+        self.assertEqual(len(issues), 2)
         self.assertIn("Invalid value for Entity Type", issues[0])
+        self.assertIn("Invalid value for LP Commitment Evidence", issues[1])
 
 
 if __name__ == "__main__":

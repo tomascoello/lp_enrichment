@@ -171,3 +171,7 @@ class AppConfig:
     pitchbook_priority_source_fields: list[str] = field(default_factory=lambda: ["Source List", "Source", "Priority Source", "Sponsor Priority"])
     pitchbook_priority_source_values: list[str] = field(default_factory=list)
     pitchbook_missing_field_targets: list[str] = field(default_factory=lambda: ["Website", "Entity Type", "LP / Adviser Role", "Deployment Status"])
+    commitment_probe_enabled: bool = True
+    commitment_probe_max_queries: int = 3
+    commitment_probe_max_results_per_query: int = 3
+    commitment_probe_max_fetches: int = 2

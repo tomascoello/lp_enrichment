@@ -78,6 +78,9 @@ def infer_relevant_fields(text: str) -> list[str]:
         "Discretionary Capital Role": ("discretion", "mandate", "client", "allocation"),
         "Research Relevance": ("climate", "impact", "energy", "venture", "private markets"),
         "Fund V Fit": ("fund", "allocation", "strategy", "manager"),
+        "Specific LP Commitments Found": ("fund i", "fund ii", "fund iii", "fund iv", "fund v", "committed", "commitment"),
+        "LP Commitment Evidence": ("limited partner", "external managers", "fund managers", "invests in funds", "committed capital"),
+        "Impact DDQ Signal": ("impact diligence", "impact measurement", "impact report", "outcomes", "reporting", "framework", "ddq"),
     }
     fields = [field for field, tokens in mapping.items() if any(token in lowered for token in tokens)]
     return fields

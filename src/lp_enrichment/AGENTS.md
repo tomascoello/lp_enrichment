@@ -83,6 +83,9 @@ The tool must support the following fields in the master spreadsheet:
 - Discretionary Capital Role
 - Research Relevance
 - Fund V Fit
+- Specific LP Commitments Found
+- LP Commitment Evidence
+- Impact DDQ Signal
 - Sources
 - Key Evidence / Rationale
 - AI Confidence
@@ -265,6 +268,43 @@ This can be high even if the entity is not a Fund V target, for example if it is
 - Strategic CVCs, GPs, operators, and clearly non-target entities are often `Low` or `Not Applicable`
 - Use `Too Early to Tell` when the category is promising but evidence is incomplete
 
+### Specific LP Commitments Found
+**Question answered:** Which named external fund or vehicle commitments were found in the normal evidence pass?  
+**Does not mean:** It is not an exhaustive LP portfolio database.  
+**Rule:** Use a semicolon-separated list of every named commitment found in the available evidence. Do not abbreviate with `+ more`. Use `None found` if no named commitment appears and `Unclear` if evidence hints at commitments but cannot name them.
+
+### LP Commitment Evidence
+**Question answered:** How concrete is the evidence that this entity committed as an LP to external funds, managers, or vehicles?  
+**Does not mean:** It does not measure whether the entity is impact-oriented.
+
+**Allowed values:**
+- `Named external fund commitment found`
+- `General external-manager allocation evidence only`
+- `Only direct / balance-sheet investing found`
+- `No specific commitment found`
+- `Unclear`
+
+**Rules:**
+- Prefer `Named external fund commitment found` when the evidence names at least one external fund or vehicle commitment
+- Use `General external-manager allocation evidence only` for credible fund/allocation language without named commitments
+- Use `Only direct / balance-sheet investing found` when the evidence shows investing but not LP-style fund commitments
+- Use `No specific commitment found` when the normal evidence pass does not surface commitment evidence
+
+### Impact DDQ Signal
+**Question answered:** Does the evidence suggest the entity likely uses impact measurement, reporting, or diligence expectations relevant to fundraising?  
+**Does not mean:** It is not proof of a formal DDQ unless the source explicitly says so.
+
+**Allowed values:**
+- `Strong`
+- `Moderate`
+- `Weak / Not Found`
+- `Unclear`
+
+**Rules:**
+- `Strong` requires signals such as formal PRI/mission-investment programs, published impact reporting, outcomes-based investing, or rigorous impact measurement language
+- `Moderate` means impact diligence relevance is plausible but not strongly documented
+- `Weak / Not Found` means impact orientation may exist, but diligence/reporting expectations were not visible
+
 ### Sources
 **Question answered:** What are the most important sources supporting the row?  
 **Does not mean:** It is not a full crawl log.  
@@ -436,6 +476,8 @@ The run logs should record the stopping reason.
 - Do not infer direct capital deployment from generic advisory language.
 - Treat "advises on impact investing" as different from "deploys capital directly".
 - Treat "can execute client mandate" as different from "has explicit impact mandate".
+- Capture named LP commitments when they appear in the normal evidence pass, but do not run exhaustive commitment research by default.
+- When named commitments materially support the classification, mention them in the existing `LP / Adviser Role` or `Fund V Fit` rationale rather than adding new rationale bullets.
 - If evidence is mixed, choose the more cautious classification.
 - If evidence is weak, use "Unclear" rather than inventing certainty.
 - When uncertain, prefer:

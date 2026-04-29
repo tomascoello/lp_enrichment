@@ -377,6 +377,48 @@ How to read it:
 - `Too Early to Tell` means the evidence is not strong enough yet to make the call.
 - `Not Applicable` means the Fund V lens does not meaningfully apply.
 
+### Specific LP Commitments Found
+
+What it means:
+Named external fund or vehicle commitments found during the normal evidence pass.
+
+Possible values:
+- A semicolon-separated list such as `ArcTern Ventures Fund III; 2150 Urban Tech Fund II`
+- `None found`
+- `Unclear`
+
+How to read it:
+This is a lightweight captured-evidence field, not an exhaustive LP portfolio database. It should preserve every concrete named commitment found in ordinary evidence collection, especially when the row is being recommended as relevant. It should not abbreviate found commitments with `+ more`.
+
+### LP Commitment Evidence
+
+What it means:
+How concrete the evidence is that the entity has LP-style commitments to external funds, managers, or vehicles.
+
+Possible values:
+- `Named external fund commitment found`
+- `General external-manager allocation evidence only`
+- `Only direct / balance-sheet investing found`
+- `No specific commitment found`
+- `Unclear`
+
+How to read it:
+This is different from `Impact Orientation`. It measures the strength of commitment evidence, not whether the entity is impact-oriented.
+
+### Impact DDQ Signal
+
+What it means:
+Whether the evidence suggests the entity likely uses impact measurement, reporting, or diligence expectations relevant to fundraising.
+
+Possible values:
+- `Strong`
+- `Moderate`
+- `Weak / Not Found`
+- `Unclear`
+
+How to read it:
+This is a cautious signal inferred from available evidence. It is not proof of a formal DDQ unless a source explicitly says so.
+
 ### Sources
 
 What it means:

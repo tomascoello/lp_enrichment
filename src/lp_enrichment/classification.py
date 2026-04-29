@@ -20,6 +20,7 @@ def build_output_values(
     adjusted, resolved_website = apply_post_classification_rules(row, decision, bundle)
     final_confidence = _lower_confidence(adjusted.ai_confidence, qa_result.adjusted_ai_confidence)
     adjusted = replace(adjusted, ai_confidence=final_confidence)
+    adjusted = ensure_commitment_fields(adjusted)
     issues = validate_decision(adjusted)
     review_recommended, review_notes = apply_review_logic(adjusted, bundle, qa_result)
     review_notes = issues + review_notes
@@ -40,6 +41,35 @@ def build_output_values(
         "Evidence File": evidence_path,
     }
     return output, review_recommended or bool(issues), review_notes
+
+
+def ensure_commitment_fields(decision: ClassificationDecision) -> ClassificationDecision:
+    """Fill lightweight commitment fields for older or partial classification payloads."""
+    values = dict(decision.values)
+    reasons = dict(decision.reasons)
+
+    specific_commitments = " ".join(str(values.get("Specific LP Commitments Found", "")).split())
+    if not specific_commitments:
+        specific_commitments = "None found"
+    values["Specific LP Commitments Found"] = specific_commitments
+
+    if values.get("LP Commitment Evidence") not in {
+        "Named external fund commitment found",
+        "General external-manager allocation evidence only",
+        "Only direct / balance-sheet investing found",
+        "No specific commitment found",
+        "Unclear",
+    }:
+        values["LP Commitment Evidence"] = "Unclear"
+    if not reasons.get("LP Commitment Evidence"):
+        reasons["LP Commitment Evidence"] = "The available evidence does not clearly establish the strength of LP commitment evidence."
+
+    if values.get("Impact DDQ Signal") not in {"Strong", "Moderate", "Weak / Not Found", "Unclear"}:
+        values["Impact DDQ Signal"] = "Unclear"
+    if not reasons.get("Impact DDQ Signal"):
+        reasons["Impact DDQ Signal"] = "The available evidence is insufficient to assess impact diligence expectations."
+
+    return replace(decision, values=values, reasons=reasons)
 
 
 def apply_post_classification_rules(
