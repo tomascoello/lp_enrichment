@@ -1,0 +1,73 @@
+{
+  "input_path": "data/input/LP Master List-1-Table 1.csv",
+  "output_path": "data/output/fast_balanced_output.csv",
+  "metrics_path": "data/output/run_metrics.csv",
+  "evidence_dir": "data/evidence",
+  "log_dir": "logs",
+  "debug_dir": "logs/debug",
+  "worksheet_name": null,
+  "model": "gpt-4.1-mini",
+  "qa_model": "gpt-4.1-mini",
+  "search_model": "gpt-5.4-mini",
+  "evidence_model": "gpt-4.1-mini",
+  "ranking_model": "gpt-4.1-mini",
+  "evidence_mode": "hybrid",
+  "qa_mode": "review_only",
+  "max_evidence_items": 8,
+  "max_official_pages": 6,
+  "max_search_results": 5,
+  "max_search_rounds": 3,
+  "agentic_followup_search_rounds": 1,
+  "max_pages_fetched_total": 8,
+  "agentic_print_progress": true,
+  "agentic_persist_progress": true,
+  "http_timeout_seconds": 10,
+  "user_agent": "ThirdSphereLPEnrichmentBot/0.1",
+  "use_mock_llm": false,
+  "pricing_usd_per_1m_tokens": {
+    "gpt-4.1-mini": {
+      "input": 0.0,
+      "cached_input": 0.0,
+      "output": 0.0
+    },
+    "gpt-5.4-mini": {
+      "input": 0.0,
+      "cached_input": 0.0,
+      "output": 0.0
+    }
+  },
+  "sources": {},
+  "commitment_probe": {
+    "enabled": true,
+    "max_queries": 3,
+    "max_results_per_query": 3,
+    "max_fetches": 2
+  },
+  "agentic_escalation": {
+    "enabled": true,
+    "only_if_relevant": true
+  },
+  "pitchbook": {
+    "enabled": true,
+    "preflight_enabled": true,
+    "metrics_path": "data/output/pitchbook_metrics.csv",
+    "script_path": "trials/authenticated_browser/pitchbook_search_trial.py",
+    "config_path": "trials/authenticated_browser/config.json",
+    "priority_threshold": 3,
+    "priority_entity_names": [],
+    "priority_row_indexes": [],
+    "priority_source_fields": [
+      "Source List",
+      "Source",
+      "Priority Source",
+      "Sponsor Priority"
+    ],
+    "priority_source_values": [],
+    "missing_field_targets": [
+      "Website",
+      "Entity Type",
+      "LP / Adviser Role",
+      "Deployment Status"
+    ]
+  }
+}

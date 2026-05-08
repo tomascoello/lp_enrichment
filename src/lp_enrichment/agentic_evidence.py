@@ -30,10 +30,16 @@ class AgenticEvidenceCollector:
         self.search_client = build_search_client(model=config.search_model)
         self.use_mock = config.use_mock_llm or not os.environ.get("OPENAI_API_KEY")
 
-    def collect(self, row: MasterRow, metrics_tracker: RowMetricsTracker | None = None) -> EvidenceBundle:
+    def collect(
+        self,
+        row: MasterRow,
+        metrics_tracker: RowMetricsTracker | None = None,
+        *,
+        ignore_cache: bool = False,
+    ) -> EvidenceBundle:
         evidence_path = evidence_path_for_row(self.config.evidence_dir, row)
         progress_path = self._progress_path_for_row(row)
-        if evidence_path.exists() and not self.config.refresh_evidence:
+        if evidence_path.exists() and not self.config.refresh_evidence and not ignore_cache:
             bundle = load_evidence_bundle(evidence_path)
             bundle.trace.setdefault("mode", "agentic")
             bundle.trace.setdefault("stopping_reason", "cache_hit")

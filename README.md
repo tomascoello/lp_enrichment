@@ -1,14 +1,15 @@
 # LP Enrichment Tool v1
 
-This repo now contains a row-by-row LP enrichment workflow aligned to `AGENTS.md`. It reads a master spreadsheet, stores per-entity evidence as JSON, classifies into the fixed schema, generates the required `Key Evidence / Rationale` block, runs a QA pass, and writes enriched fields back to the spreadsheet.
+This repo now contains a row-by-row LP enrichment workflow aligned to `AGENTS.md`. It reads a master spreadsheet, stores per-entity evidence as JSON, classifies into the fixed schema, generates the required `Key Evidence / Rationale` block, optionally runs a QA pass depending on config, and writes enriched fields back to the spreadsheet.
 
-The implementation starts with public-web evidence only. v1 does not automate paid logins or authenticated scraping. The source layer is intentionally modular so additional collectors can be added later.
+The implementation starts with public-web evidence. It can optionally attach to a manually authenticated browser session for a narrow PitchBook stage, but it does not automate paid logins. The source layer is intentionally modular so additional collectors can be added later.
 
-## Proposed Repo Structure
+## Repo Structure
 
 ```text
 config/
   enrichment_schema.json
+  fast_balanced_config.json
   sample_config.json
 data/
   input/
@@ -21,18 +22,21 @@ src/
   lp_enrichment/
     AGENTS.md
     __init__.py
-    classification.py
     cli.py
     agentic_evidence.py
+    classification.py
+    commitment_probe.py
     config.py
     evidence_extraction.py
     evidence_pipeline.py
     evidence_store.py
     io_master.py
     llm.py
+    metrics.py
     models.py
     page_fetcher.py
     pipeline.py
+    pitchbook.py
     qa.py
     rationale.py
     schema.py
@@ -40,8 +44,12 @@ src/
     web_search.py
     website_discovery.py
 tests/
+  test_commitment_fields.py
+  test_commitment_probe.py
   test_evidence_cache.py
   test_evidence_schema.py
+  test_fast_balanced_gates.py
+  test_pitchbook.py
   test_rationale.py
   test_schema_validation.py
   test_url_dedup.py
@@ -57,11 +65,15 @@ main.py
 - Resolves a canonical website from `Domain` or constrained search when `Domain` is blank.
 - Fetches live official-site evidence by discovering relevant same-domain pages.
 - Uses the OpenAI Responses API web search tool to find a small number of LinkedIn, press, and news sources.
-- Supports both `scripted` and bounded `agentic` evidence modes.
+- Supports `scripted`, bounded `agentic`, and `hybrid` evidence modes.
+- Captures lightweight LP commitment evidence in dedicated output columns.
+- Runs a bounded commitment probe for promising rows with missing named commitments.
 - Separates evidence collection from classification; classification reads the saved evidence bundle.
-- Uses the OpenAI Responses API with JSON-schema structured outputs for classification and QA.
+- Uses the OpenAI Responses API with JSON-schema structured outputs for classification, targeted commitment updates, and QA.
+- Supports selective QA through `qa_mode` to reduce cost and latency on cleaner rows.
+- Supports optional PitchBook enrichment through a gated attached-browser stage with run-level browser preflight.
 - Falls back to a mock classification path for dry runs or when `OPENAI_API_KEY` is not set.
-- Applies conservative review-flag logic when evidence is thin or ambiguous.
+- Applies conservative review-flag logic when evidence is thin or ambiguous, while filtering stale notes that conflict with final commitment evidence.
 
 ## Environment
 
@@ -111,7 +123,8 @@ Key settings:
 - `model` and `qa_model`: Responses API models
 - `search_model`: Responses API model used for the web search tool
 - `evidence_model`: Responses API model used by the bounded agentic evidence collector
-- `evidence_mode`: `scripted` or `agentic`
+- `evidence_mode`: `scripted`, `agentic`, or `hybrid`
+- `qa_mode`: `always`, `review_only`, or `off`; `review_only` runs model QA only on riskier rows
 - `max_official_pages`: same-domain pages to fetch from the canonical site
 - `max_search_results`: constrained public search hits to review
 - `max_search_rounds`: bounded number of agentic search rounds
@@ -121,7 +134,10 @@ Key settings:
 - `commitment_probe.max_queries`: cap commitment-specific search queries per triggered row
 - `commitment_probe.max_results_per_query`: cap search results reviewed per commitment query
 - `commitment_probe.max_fetches`: cap extra page fetches from commitment-probe results
+- `agentic_escalation.enabled`: in `hybrid` mode, allow full agentic collection only when the cheap pass leaves a relevant row unresolved
+- `agentic_escalation.only_if_relevant`: avoid agentic escalation for rows that do not look relevant
 - `pitchbook.enabled`: turn on the secondary PitchBook enrichment gate
+- `pitchbook.preflight_enabled`: check the local browser endpoint once per run before attempting PitchBook row lookups
 - `pitchbook.metrics_path`: append-only metrics CSV for the PitchBook stage
 - `pitchbook.script_path`: standalone attached-browser search trial script
 - `pitchbook.config_path`: config for the standalone PitchBook trial
@@ -142,11 +158,19 @@ Current live evidence behavior:
 - It then runs OpenAI Responses API web search for a few LinkedIn, press, and news results.
 - Structured evidence is written to one JSON file per entity before classification runs.
 - Evidence JSON now also stores a trace with queries used, URLs considered, URLs fetched, rejected URLs, and a stopping reason.
+
+Recommended faster batch mode:
+
+- Use [config/fast_balanced_config.json](/C:/Users/tomas/Documents/4.%20Haas/1.%20School/2.%20Spring%202026/5.%20Haas%20Study%20-%20Third%20Sphere/lp_search_workflow/config/fast_balanced_config.json) for larger runs.
+- It uses `evidence_mode: "hybrid"` and `qa_mode: "review_only"`.
+- The cheap scripted pass runs first; full agentic evidence collection is reserved for relevant unresolved rows.
+- The commitment probe still runs for promising rows with missing commitments.
+- PitchBook preflight avoids repeated per-row failures when the browser endpoint is unavailable.
 - If sites block requests or return too little readable text, the row may still rely on thinner evidence and should remain conservative.
 
 Assumptions:
 
-- Public-only v1 means no login automation and no paid databases.
+- The default pass is public-web only. PitchBook is optional and requires a manually authenticated browser session.
 - Search stays intentionally small and bounded rather than broad crawling.
 - Evidence JSON is the handoff boundary between collection and classification.
 - The output `Website` field should contain the resolved canonical website when available.
@@ -194,7 +218,19 @@ $env:LP_ENRICHMENT_EVIDENCE_MODEL = "gpt-4.1-mini"
 python main.py process --config config/sample_config.json
 ```
 
-This command reads the configured input spreadsheet, collects or reuses cached evidence, runs classification plus QA, and writes the enriched spreadsheet to the configured `output_path`.
+This command reads the configured input spreadsheet, collects or reuses cached evidence, runs classification plus QA according to config, and writes the enriched spreadsheet to the configured `output_path`.
+
+For faster public-web batches, use the balanced config:
+
+```powershell
+python main.py process --config config/fast_balanced_config.json
+```
+
+For a one-row smoke test with fresh evidence:
+
+```powershell
+python main.py process --config config/fast_balanced_config.json --row-index 369 --refresh-evidence --output data/output/fast_balanced_kresge.csv
+```
 
 5. Review the outputs:
 
@@ -219,11 +255,14 @@ Control flow:
 
 ```text
 row
--> public evidence collection
--> public normalization / candidate resolution
--> public classification + preliminary score
+-> public evidence collection and normalization
+-> public classification
+-> targeted commitment probe if a promising row lacks named commitments
+-> targeted commitment-field update if probe evidence was found
+-> hybrid agentic escalation if a relevant row remains unresolved
+-> model QA if required by qa_mode and row risk
 -> uncertainty + priority gate
--> if gated: PitchBook enrichment
+-> if enabled, preflight passes, and gated: PitchBook enrichment
 -> merge evidence with provenance preserved
 -> targeted field refresh
 -> final score / recommendation
@@ -241,7 +280,7 @@ The gate uses both rule-based and model-based signals. Typical triggers include:
 - key structural fields remain missing on a relevant row
 - low-confidence or review-recommended public classification
 
-PitchBook only runs when the row is uncertain and also crosses the configured priority threshold or belongs to a configured priority list.
+PitchBook only runs when it is enabled, the browser preflight passes, the row is uncertain, and the row also crosses the configured priority threshold or belongs to a configured priority list.
 
 The current PitchBook field set is intentionally narrow:
 
@@ -265,7 +304,7 @@ When triggered, it runs a few commitment-specific public searches such as:
 "{Entity Name}" site:impactalpha.com "Fund"
 ```
 
-It reviews only a small capped result set, fetches at most a few high-signal pages, appends useful commitment evidence to the evidence bundle, and re-runs classification once so the new commitment columns can be populated. In mock LLM mode, the probe is skipped to avoid accidental live search calls.
+It reviews only a small capped result set, fetches at most a few high-signal pages, appends useful commitment evidence to the evidence bundle, and runs a targeted commitment-field update instead of re-running full classification. In mock LLM mode, the probe is skipped to avoid accidental live search calls.
 
 ### Running The PitchBook Browser Endpoint
 
@@ -415,8 +454,12 @@ The sample evidence file remains as a reference artifact, but the live evidence 
 The test suite covers:
 
 - enum/schema validation
+- commitment-column parsing, defaults, review-note cleanup, and rationale harmonization
+- commitment-probe trigger and extraction behavior
 - evidence schema validation
 - evidence cache behavior
+- fast-balanced QA and agentic-escalation gates
+- PitchBook trigger, preflight, merge, and targeted-refresh behavior
 - stopping-rule behavior
 - URL deduplication
 - exact `Key Evidence / Rationale` formatting
@@ -429,5 +472,5 @@ python -m unittest discover -s tests
 
 ## Notes
 
-- The current shell environment for this thread does not have a working Python interpreter, so runtime verification is blocked here.
+- Use `config/fast_balanced_config.json` for faster public-web runs; use `config/sample_config.json` when you want the more conservative always-QA behavior.
 - The code is structured so additional sources can be added by implementing new `EvidenceSource` classes and registering them in [src/lp_enrichment/pipeline.py](/C:/Users/tomas/Documents/4.%20Haas/1.%20School/2.%20Spring%202026/5.%20Haas%20Study%20-%20Third%20Sphere/lp_search_workflow/src/lp_enrichment/pipeline.py).

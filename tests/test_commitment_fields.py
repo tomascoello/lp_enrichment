@@ -139,6 +139,37 @@ class CommitmentFieldTests(unittest.TestCase):
         self.assertTrue(review)
         self.assertIn("Direct LP classification lacks named commitment or external-manager allocation evidence.", notes)
 
+    def test_final_review_notes_drop_stale_no_commitment_note(self) -> None:
+        decision = _decision(
+            {
+                "LP / Adviser Role": "Probably Not Relevant",
+                "Specific LP Commitments Found": "Example Climate Fund I",
+                "LP Commitment Evidence": "Named external fund commitment found",
+                "Fund V Fit": "Low",
+            }
+        )
+        decision.reasons["LP / Adviser Role"] = "Public evidence focuses on grantmaking without explicit mention of allocating capital into external managers."
+        decision.reasons["Fund V Fit"] = "Example LP does not show clear evidence of being an LP or gatekeeper allocating to external funds."
+        decision.review_notes.append("No explicit evidence found of external fund commitments or advisory roles to other capital owners.")
+        decision.review_notes.append("Entity is primarily deploying its own capital rather than allocating to external fund managers.")
+        decision.review_notes.append("Impact orientation is clear and core to its mission.")
+        decision.review_notes.append("Deployment through grantmaking and social investing is well documented.")
+
+        output, _, notes = build_output_values(
+            MasterRow(row_index=0, entity_name="Example LP", website="https://example.com"),
+            _bundle("Example LP committed to Example Climate Fund I."),
+            decision,
+            QAResult(passes=True, issues=[], review_recommended=False, adjusted_ai_confidence="Medium"),
+            "data/evidence/example-lp.json",
+        )
+
+        self.assertNotIn("No explicit evidence found of external fund commitments or advisory roles to other capital owners.", notes)
+        self.assertNotIn("Entity is primarily deploying its own capital rather than allocating to external fund managers.", notes)
+        self.assertNotIn("Impact orientation is clear and core to its mission.", notes)
+        self.assertNotIn("Deployment through grantmaking and social investing is well documented.", notes)
+        self.assertIn("Named external fund commitments were found", output["Key Evidence / Rationale"])
+        self.assertIn("Named commitments were found", output["Key Evidence / Rationale"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -20,14 +20,21 @@ class EvidenceCollector:
 
     def __init__(self, config: AppConfig) -> None:
         self.config = config
-        self.collector = (
-            AgenticEvidenceCollector(config)
-            if config.evidence_mode == "agentic"
-            else ScriptedEvidenceCollector(config)
-        )
+        self.scripted_collector = ScriptedEvidenceCollector(config)
+        self.agentic_collector = AgenticEvidenceCollector(config)
+        self.collector = self.agentic_collector if config.evidence_mode == "agentic" else self.scripted_collector
 
     def collect(self, row: MasterRow, metrics_tracker: RowMetricsTracker | None = None) -> EvidenceBundle:
         return self.collector.collect(row, metrics_tracker=metrics_tracker)
+
+    def collect_agentic(
+        self,
+        row: MasterRow,
+        metrics_tracker: RowMetricsTracker | None = None,
+        *,
+        ignore_cache: bool = False,
+    ) -> EvidenceBundle:
+        return self.agentic_collector.collect(row, metrics_tracker=metrics_tracker, ignore_cache=ignore_cache)
 
 
 class ScriptedEvidenceCollector:

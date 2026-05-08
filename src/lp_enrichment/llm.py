@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from typing import Any
 
 from .metrics import RowMetricsTracker, extract_usage_fields
@@ -60,6 +61,41 @@ class ResponsesClient:
             review_recommended=bool(payload["review_recommended"]),
             adjusted_ai_confidence=str(payload["adjusted_ai_confidence"]),
         )
+
+    def extract_commitment_update(
+        self,
+        row: MasterRow,
+        bundle: EvidenceBundle,
+        decision: ClassificationDecision,
+        metrics_tracker: RowMetricsTracker | None = None,
+    ) -> ClassificationDecision:
+        if self.use_mock:
+            return decision
+
+        payload = self._responses_create(
+            model=self.model,
+            schema_name="lp_commitment_update",
+            schema=_commitment_update_json_schema(),
+            instructions=_commitment_update_prompt(row, bundle, decision),
+            call_kind="commitment_update",
+            metrics_tracker=metrics_tracker,
+        )
+        values = dict(decision.values)
+        reasons = dict(decision.reasons)
+        values["Specific LP Commitments Found"] = str(payload["specific_lp_commitments_found"])
+        for payload_key, field_name in (
+            ("lp_commitment_evidence", "LP Commitment Evidence"),
+            ("impact_ddq_signal", "Impact DDQ Signal"),
+        ):
+            entry = payload[payload_key]
+            values[field_name] = str(entry["value"])
+            reasons[field_name] = str(entry["reason"])
+        selected_ids = list(decision.selected_source_ids)
+        for evidence_id in payload.get("selected_source_ids", []):
+            text_id = str(evidence_id)
+            if text_id not in selected_ids:
+                selected_ids.append(text_id)
+        return replace(decision, values=values, reasons=reasons, selected_source_ids=selected_ids)
 
     def _responses_create(
         self,
@@ -193,6 +229,85 @@ QA checks:
 - rationale does not overclaim
 - confidence matches evidence quality and recency
 - use cautious values and review when evidence is insufficient
+""".strip()
+
+
+def _commitment_update_json_schema() -> dict[str, Any]:
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "specific_lp_commitments_found": {
+                "type": "string",
+                "description": "Every named external fund or vehicle commitment found in the commitment-probe evidence, semicolon-separated, or None found / Unclear.",
+            },
+            "lp_commitment_evidence": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "value": {
+                        "type": "string",
+                        "enum": [
+                            "Named external fund commitment found",
+                            "General external-manager allocation evidence only",
+                            "Only direct / balance-sheet investing found",
+                            "No specific commitment found",
+                            "Unclear",
+                        ],
+                    },
+                    "reason": {"type": "string"},
+                },
+                "required": ["value", "reason"],
+            },
+            "impact_ddq_signal": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "value": {"type": "string", "enum": ["Strong", "Moderate", "Weak / Not Found", "Unclear"]},
+                    "reason": {"type": "string"},
+                },
+                "required": ["value", "reason"],
+            },
+            "selected_source_ids": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": [
+            "specific_lp_commitments_found",
+            "lp_commitment_evidence",
+            "impact_ddq_signal",
+            "selected_source_ids",
+        ],
+    }
+
+
+def _commitment_update_prompt(row: MasterRow, bundle: EvidenceBundle, decision: ClassificationDecision) -> str:
+    commitment_evidence = [
+        item
+        for item in bundle.evidence
+        if item.source_reference.get("retrieval_phase") == "commitment_probe"
+        or "Specific LP Commitments Found" in item.relevant_fields
+        or "LP Commitment Evidence" in item.relevant_fields
+    ]
+    evidence_lines = [
+        f"[{item.evidence_id}] {item.source_label} | {item.url} | {item.title} | {item.snippet}"
+        for item in commitment_evidence
+    ]
+    return f"""
+Update only the lightweight LP commitment fields for this entity.
+
+Entity name: {row.entity_name}
+Current LP / Adviser Role: {decision.values.get("LP / Adviser Role", "")}
+Current Specific LP Commitments Found: {decision.values.get("Specific LP Commitments Found", "")}
+
+Rules:
+- Use only the evidence below.
+- List every named external fund or vehicle commitment found in the evidence as a semicolon-separated list.
+- Do not abbreviate with "+ more".
+- If no named commitment appears, use "None found".
+- If evidence hints at commitments but does not name them, use "Unclear".
+- Impact DDQ Signal is only a cautious signal from this evidence, not proof of a formal DDQ.
+
+Evidence:
+{chr(10).join(evidence_lines) if evidence_lines else "[none]"}
 """.strip()
 
 

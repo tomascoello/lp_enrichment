@@ -228,16 +228,76 @@ def apply_post_classification_rules(
     if ai_confidence == "Medium" and not bundle.evidence:
         ai_confidence = "Low"
 
+    harmonize_commitment_reasons(values, reasons)
     return (
         replace(
             decision,
             values=values,
             reasons=reasons,
             ai_confidence=ai_confidence,
-            review_notes=_dedupe(review_notes),
+            review_notes=sanitize_review_notes(_dedupe(review_notes), values),
         ),
         resolved_website or bundle.website or row.website,
     )
+
+
+def has_named_commitment_evidence(values: dict[str, str]) -> bool:
+    specific_commitments = values.get("Specific LP Commitments Found", "")
+    return (
+        values.get("LP Commitment Evidence") == "Named external fund commitment found"
+        or specific_commitments not in {"", "None found", "Unclear"}
+    )
+
+
+def harmonize_commitment_reasons(values: dict[str, str], reasons: dict[str, str]) -> None:
+    if not has_named_commitment_evidence(values):
+        return
+    role_reason = reasons.get("LP / Adviser Role", "")
+    role_reason_lower = role_reason.casefold()
+    if values.get("LP / Adviser Role") in {"Probably Not Relevant", "Not Clear"} and (
+        "without explicit mention of allocating" in role_reason_lower
+        or "does not show clear evidence" in role_reason_lower
+        or "not lp-style allocation" in role_reason_lower
+    ):
+        reasons["LP / Adviser Role"] = (
+            "Named external fund commitments were found, but the broader evidence still points primarily to mission-driven "
+            "foundation deployment rather than a repeatable LP allocation program or adviser/gatekeeper role."
+        )
+
+    fit_reason = reasons.get("Fund V Fit", "")
+    fit_reason_lower = fit_reason.casefold()
+    if values.get("Fund V Fit") in {"Low", "Too Early to Tell"} and (
+        "does not show clear evidence" in fit_reason_lower
+        or "does not support plausible fund v relevance" in fit_reason_lower
+        or "not sufficiently confirmed" in fit_reason_lower
+    ):
+        reasons["Fund V Fit"] = (
+            "Named commitments were found, but the evidence does not yet show a Fund V-relevant LP program, allocator relationship, "
+            "or gatekeeper role."
+        )
+
+
+def sanitize_review_notes(notes: list[str], values: dict[str, str]) -> list[str]:
+    """Drop stale notes that conflict with final post-processing values."""
+    has_named_commitments = has_named_commitment_evidence(values)
+    filtered: list[str] = []
+    for note in notes:
+        lowered = note.casefold()
+        if lowered.strip() == "pitchbook lookup failed after trigger:":
+            continue
+        if (
+            "impact orientation is clear" in lowered
+            or "well documented" in lowered
+        ):
+            continue
+        if has_named_commitments and (
+            "no explicit evidence found of external fund commitments" in lowered
+            or "no specific commitment" in lowered
+            or "rather than allocating to external fund managers" in lowered
+        ):
+            continue
+        filtered.append(note)
+    return _dedupe(filtered)
 
 
 def resolve_output_website(row: MasterRow, bundle: EvidenceBundle, decision: ClassificationDecision) -> tuple[str, bool]:
@@ -297,6 +357,11 @@ def direct_lp_supporting_urls(bundle: EvidenceBundle) -> set[str]:
         "allocates to funds",
         "invests in funds",
         "allocations to venture funds",
+        "committed to",
+        "commitment to",
+        "anchor investor",
+        "investor in the fund",
+        "investor in fund",
     )
     return _matching_urls(bundle, tokens)
 

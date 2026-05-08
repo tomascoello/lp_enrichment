@@ -12,8 +12,8 @@ from .evidence_store import save_evidence_bundle
 from .io_master import SpreadsheetData, load_master_spreadsheet, write_enriched_rows
 from .llm import ResponsesClient
 from .metrics import RowMetricsTracker, append_metrics_row, append_pitchbook_metrics_row
-from .models import EnrichedRow, MasterRow
-from .pitchbook import apply_pitchbook_targeted_refresh, merge_pitchbook_evidence, maybe_run_pitchbook_lookup
+from .models import EnrichedRow, EvidenceBundle, MasterRow, ClassificationDecision, QAResult
+from .pitchbook import apply_pitchbook_targeted_refresh, merge_pitchbook_evidence, maybe_run_pitchbook_lookup, pitchbook_browser_is_available
 from .utils import ensure_parent, slugify
 
 
@@ -38,6 +38,7 @@ class EnrichmentPipeline:
 
     def run(self) -> dict[str, object]:
         self.spreadsheet = load_master_spreadsheet(self.config.input_path, self.config.worksheet_name)
+        self._preflight_pitchbook()
         target_rows = self._select_rows(self.spreadsheet.rows)
         if not target_rows:
             raise ValueError("No matching rows were found for the requested filters.")
@@ -162,19 +163,27 @@ class EnrichmentPipeline:
         evidence_path = Path(self.config.evidence_dir) / f"{bundle.normalized_entity_name}.json"
 
         preliminary_decision = self.llm.classify(row, bundle, metrics_tracker=metrics_tracker)
-        bundle, commitment_probe_added = self.commitment_probe.maybe_probe(row, bundle, preliminary_decision, metrics_tracker=metrics_tracker)
-        if commitment_probe_added:
-            save_evidence_bundle(
-                evidence_path,
-                row,
-                bundle.evidence,
-                canonical_website=bundle.website,
-                resolved_via=bundle.resolved_via,
-                warnings=bundle.warnings,
-                trace=bundle.trace,
-            )
+        bundle, preliminary_decision, commitment_probe_added = self._apply_commitment_probe(
+            row,
+            bundle,
+            preliminary_decision,
+            evidence_path,
+            metrics_tracker,
+        )
+        if self._should_escalate_agentic(bundle, preliminary_decision):
+            bundle = self.evidence_collector.collect_agentic(row, metrics_tracker=metrics_tracker, ignore_cache=True)
+            evidence_path = Path(self.config.evidence_dir) / f"{bundle.normalized_entity_name}.json"
+            bundle.trace["hybrid_agentic_escalation"] = True
             preliminary_decision = self.llm.classify(row, bundle, metrics_tracker=metrics_tracker)
-        preliminary_qa = self.llm.qa(row, bundle, preliminary_decision, metrics_tracker=metrics_tracker)
+            bundle, preliminary_decision, escalated_probe_added = self._apply_commitment_probe(
+                row,
+                bundle,
+                preliminary_decision,
+                evidence_path,
+                metrics_tracker,
+            )
+            commitment_probe_added = commitment_probe_added or escalated_probe_added
+        preliminary_qa = self._qa_or_skip(row, bundle, preliminary_decision, metrics_tracker, changed_by_probe=commitment_probe_added)
         pitchbook_lookup = maybe_run_pitchbook_lookup(row, bundle, preliminary_decision, preliminary_qa, self.config)
         bundle = merge_pitchbook_evidence(row, bundle, pitchbook_lookup)
         if pitchbook_lookup.attempted:
@@ -188,7 +197,11 @@ class EnrichmentPipeline:
                 trace=bundle.trace,
             )
         decision = apply_pitchbook_targeted_refresh(row, preliminary_decision, pitchbook_lookup)
-        qa_result = preliminary_qa
+        qa_result = (
+            self.llm.qa(row, bundle, decision, metrics_tracker=metrics_tracker)
+            if pitchbook_lookup.classification_changed and self._should_run_model_qa(decision, bundle, changed_by_probe=False, changed_by_pitchbook=True)
+            else preliminary_qa
+        )
         output_values, review_recommended, review_notes = build_output_values(
             row,
             bundle,
@@ -231,6 +244,97 @@ class EnrichmentPipeline:
             "output_values": output_values,
         }
         return enriched, debug_payload, pitchbook_lookup
+
+    def _apply_commitment_probe(
+        self,
+        row: MasterRow,
+        bundle: EvidenceBundle,
+        decision: ClassificationDecision,
+        evidence_path: Path,
+        metrics_tracker: RowMetricsTracker | None,
+    ) -> tuple[EvidenceBundle, ClassificationDecision, bool]:
+        bundle, commitment_probe_added = self.commitment_probe.maybe_probe(row, bundle, decision, metrics_tracker=metrics_tracker)
+        if not commitment_probe_added:
+            return bundle, decision, False
+        save_evidence_bundle(
+            evidence_path,
+            row,
+            bundle.evidence,
+            canonical_website=bundle.website,
+            resolved_via=bundle.resolved_via,
+            warnings=bundle.warnings,
+            trace=bundle.trace,
+        )
+        return bundle, self.llm.extract_commitment_update(row, bundle, decision, metrics_tracker=metrics_tracker), True
+
+    def _qa_or_skip(
+        self,
+        row: MasterRow,
+        bundle: EvidenceBundle,
+        decision: ClassificationDecision,
+        metrics_tracker: RowMetricsTracker | None,
+        *,
+        changed_by_probe: bool,
+    ) -> QAResult:
+        if self._should_run_model_qa(decision, bundle, changed_by_probe=changed_by_probe, changed_by_pitchbook=False):
+            return self.llm.qa(row, bundle, decision, metrics_tracker=metrics_tracker)
+        return QAResult(passes=True, issues=[], review_recommended=False, adjusted_ai_confidence=decision.ai_confidence)
+
+    def _should_run_model_qa(
+        self,
+        decision: ClassificationDecision,
+        bundle: EvidenceBundle,
+        *,
+        changed_by_probe: bool,
+        changed_by_pitchbook: bool,
+    ) -> bool:
+        mode = self.config.qa_mode.strip().lower()
+        if mode == "off":
+            return False
+        if mode == "always":
+            return True
+        if changed_by_probe or changed_by_pitchbook:
+            return True
+        values = decision.values
+        if decision.ai_confidence == "Low":
+            return True
+        if values.get("LP / Adviser Role") in {"Not Clear", "Both"}:
+            return True
+        if values.get("Entity Type") in {"Unclear", "Other"}:
+            return True
+        if values.get("LP / Adviser Role") == "Direct LP" and values.get("LP Commitment Evidence") not in {
+            "Named external fund commitment found",
+            "General external-manager allocation evidence only",
+        }:
+            return True
+        if values.get("Fund V Fit") in {"High", "Medium"} or values.get("Research Relevance") == "High":
+            return True
+        if len(bundle.evidence) < 2:
+            return True
+        return False
+
+    def _should_escalate_agentic(self, bundle: EvidenceBundle, decision: ClassificationDecision) -> bool:
+        if self.config.evidence_mode != "hybrid" or not self.config.agentic_escalation_enabled:
+            return False
+        values = decision.values
+        relevant = values.get("Research Relevance") in {"High", "Medium"} or values.get("Fund V Fit") in {"High", "Medium", "Too Early to Tell"}
+        if self.config.agentic_escalation_only_if_relevant and not relevant:
+            return False
+        unresolved = (
+            values.get("LP / Adviser Role") in {"Not Clear", "Both"}
+            or values.get("Entity Type") in {"Unclear", "Other"}
+            or values.get("Deployment Status") in {"Unclear", "Possibly Deploying"}
+            or len(bundle.evidence) < 2
+        )
+        missing_commitments = values.get("Specific LP Commitments Found") in {"", "None found", "Unclear"} and relevant
+        return unresolved or missing_commitments
+
+    def _preflight_pitchbook(self) -> None:
+        if not self.config.pitchbook_enabled or not self.config.pitchbook_preflight_enabled:
+            return
+        self.config.pitchbook_browser_available = pitchbook_browser_is_available(self.config)
+        if not self.config.pitchbook_browser_available:
+            print("PitchBook skipped for this run: browser endpoint unavailable.")
 
     def _select_rows(self, rows: list[MasterRow]) -> list[MasterRow]:
         entity_name = self.runtime_filters.get("entity_name")

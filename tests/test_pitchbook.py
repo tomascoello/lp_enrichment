@@ -4,16 +4,149 @@ import unittest
 from pathlib import Path
 
 from lp_enrichment.models import AppConfig, ClassificationDecision, EvidenceBundle, EvidenceRecord, MasterRow, PitchBookLookupResult, QAResult
+from lp_enrichment.classification import build_output_values
 from lp_enrichment.pitchbook import (
     apply_pitchbook_targeted_refresh,
     compute_priority,
     compute_uncertainty_reasons,
     map_pitchbook_entity_type,
     merge_pitchbook_evidence,
+    maybe_run_pitchbook_lookup,
 )
 
 
 class PitchBookIntegrationTests(unittest.TestCase):
+    def test_pitchbook_preflight_unavailable_skips_lookup(self) -> None:
+        row = MasterRow(row_index=0, entity_name="Example LP")
+        bundle = EvidenceBundle(
+            entity_name="Example LP",
+            normalized_entity_name="example-lp",
+            website="https://example.com",
+            collected_at="2026-04-29T00:00:00+00:00",
+            evidence=[],
+        )
+        decision = ClassificationDecision(
+            archetype="institutional_lp_asset_owner",
+            values={
+                "Entity Type": "Foundation / Endowment",
+                "LP / Adviser Role": "Not Clear",
+                "Business Status": "Active",
+                "Impact Orientation": "Core Impact",
+                "Deployment Status": "Unclear",
+                "Discretionary Capital Role": "Unclear",
+                "Research Relevance": "High",
+                "Fund V Fit": "Medium",
+            },
+            reasons={field: "Reason." for field in [
+                "Entity Type",
+                "LP / Adviser Role",
+                "Business Status",
+                "Impact Orientation",
+                "Deployment Status",
+                "Discretionary Capital Role",
+                "Research Relevance",
+                "Fund V Fit",
+            ]},
+            ai_confidence="Low",
+            selected_source_ids=[],
+            review_notes=[],
+        )
+        qa = QAResult(passes=False, issues=["Unclear"], review_recommended=True, adjusted_ai_confidence="Low")
+        config = AppConfig(
+            input_path=Path("in.csv"),
+            output_path=Path("out.csv"),
+            evidence_dir=Path("data/evidence"),
+            log_dir=Path("logs"),
+            metrics_path=Path("data/output/run_metrics.csv"),
+            pitchbook_enabled=True,
+            pitchbook_preflight_enabled=True,
+            pitchbook_browser_available=False,
+        )
+
+        lookup = maybe_run_pitchbook_lookup(row, bundle, decision, qa, config)
+
+        self.assertTrue(lookup.triggered)
+        self.assertFalse(lookup.attempted)
+        self.assertEqual(lookup.status, "browser_unavailable")
+
+    def test_pitchbook_refresh_does_not_add_failure_note_when_not_attempted(self) -> None:
+        decision = ClassificationDecision(
+            archetype="institutional_lp_asset_owner",
+            values={"Entity Type": "Foundation / Endowment"},
+            reasons={"Entity Type": "Reason."},
+            ai_confidence="Medium",
+            selected_source_ids=[],
+            review_notes=[],
+        )
+        lookup = PitchBookLookupResult(attempted=False, triggered=False, status="not_triggered")
+
+        refreshed = apply_pitchbook_targeted_refresh(MasterRow(row_index=0, entity_name="Example LP"), decision, lookup)
+
+        self.assertEqual(refreshed.review_notes, [])
+
+    def test_empty_pitchbook_failure_note_is_not_written_to_output(self) -> None:
+        row = MasterRow(row_index=0, entity_name="Example LP")
+        bundle = EvidenceBundle(
+            entity_name="Example LP",
+            normalized_entity_name="example-lp",
+            website="https://example.com",
+            collected_at="2026-04-29T00:00:00+00:00",
+            evidence=[
+                EvidenceRecord(
+                    evidence_id="1",
+                    entity_name="Example LP",
+                    canonical_website="https://example.com",
+                    source_type="website",
+                    source_label="Website",
+                    url="https://example.com",
+                    title="Example",
+                    snippet="Example LP committed to Example Climate Fund I.",
+                    collected_at="2026-04-29T00:00:00+00:00",
+                )
+            ],
+        )
+        decision = ClassificationDecision(
+            archetype="institutional_lp_asset_owner",
+            values={
+                "Entity Type": "Foundation / Endowment",
+                "LP / Adviser Role": "Probably Not Relevant",
+                "Business Status": "Active",
+                "Impact Orientation": "Core Impact",
+                "Deployment Status": "High Confidence Deploying",
+                "Discretionary Capital Role": "Yes",
+                "Research Relevance": "Medium",
+                "Fund V Fit": "Low",
+                "Specific LP Commitments Found": "Example Climate Fund I",
+                "LP Commitment Evidence": "Named external fund commitment found",
+                "Impact DDQ Signal": "Moderate",
+            },
+            reasons={
+                "Entity Type": "Reason.",
+                "LP / Adviser Role": "Reason.",
+                "Business Status": "Reason.",
+                "Impact Orientation": "Reason.",
+                "Deployment Status": "Reason.",
+                "Discretionary Capital Role": "Reason.",
+                "Research Relevance": "Reason.",
+                "Fund V Fit": "Reason.",
+                "LP Commitment Evidence": "Reason.",
+                "Impact DDQ Signal": "Reason.",
+            },
+            ai_confidence="Medium",
+            selected_source_ids=["1"],
+            review_notes=["PitchBook lookup failed after trigger:"],
+        )
+
+        _, _, notes = build_output_values(
+            row,
+            bundle,
+            decision,
+            QAResult(passes=True, issues=[], review_recommended=False, adjusted_ai_confidence="Medium"),
+            "data/evidence/example-lp.json",
+        )
+
+        self.assertNotIn("PitchBook lookup failed after trigger:", notes)
+
     def test_uncertainty_reasons_include_rule_based_triggers(self) -> None:
         row = MasterRow(row_index=0, entity_name="North Star", website="", raw={})
         bundle = EvidenceBundle(

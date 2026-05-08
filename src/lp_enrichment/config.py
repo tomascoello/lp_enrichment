@@ -65,6 +65,7 @@ def load_config(
         max_pages_fetched_total=int(data.get("max_pages_fetched_total", 8)),
         agentic_print_progress=bool(data.get("agentic_print_progress", True)),
         agentic_persist_progress=bool(data.get("agentic_persist_progress", True)),
+        qa_mode=str(data.get("qa_mode", "always")),
         pricing_usd_per_1m_tokens={
             str(model_name): {
                 "input": float(prices.get("input", 0.0)),
@@ -75,6 +76,7 @@ def load_config(
             if isinstance(prices, dict)
         },
         pitchbook_enabled=bool(data.get("pitchbook", {}).get("enabled", False)),
+        pitchbook_preflight_enabled=bool(data.get("pitchbook", {}).get("preflight_enabled", True)),
         pitchbook_metrics_path=Path(data.get("pitchbook", {}).get("metrics_path", "data/output/pitchbook_metrics.csv")),
         pitchbook_script_path=Path(data.get("pitchbook", {}).get("script_path", "trials/authenticated_browser/pitchbook_search_trial.py")),
         pitchbook_config_path=Path(data.get("pitchbook", {}).get("config_path", "trials/authenticated_browser/config.json")),
@@ -88,6 +90,8 @@ def load_config(
         commitment_probe_max_queries=int(data.get("commitment_probe", {}).get("max_queries", 3)),
         commitment_probe_max_results_per_query=int(data.get("commitment_probe", {}).get("max_results_per_query", 3)),
         commitment_probe_max_fetches=int(data.get("commitment_probe", {}).get("max_fetches", 2)),
+        agentic_escalation_enabled=bool(data.get("agentic_escalation", {}).get("enabled", True)),
+        agentic_escalation_only_if_relevant=bool(data.get("agentic_escalation", {}).get("only_if_relevant", True)),
     )
 
     runtime = {

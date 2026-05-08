@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from urllib.request import urlopen
 from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
@@ -51,6 +52,16 @@ def maybe_run_pitchbook_lookup(
             priority_score=priority_score,
             status="disabled",
         )
+    if config.pitchbook_preflight_enabled and not config.pitchbook_browser_available:
+        return PitchBookLookupResult(
+            attempted=False,
+            triggered=triggered,
+            uncertainty_reasons=uncertainty_reasons,
+            priority_reasons=priority_reasons,
+            priority_score=priority_score,
+            status="browser_unavailable",
+            notes_or_errors="PitchBook skipped because the Chrome CDP endpoint was unavailable at run start.",
+        )
     if not triggered:
         return PitchBookLookupResult(
             attempted=False,
@@ -61,6 +72,25 @@ def maybe_run_pitchbook_lookup(
             status="not_triggered",
         )
     return run_pitchbook_lookup(row, config, uncertainty_reasons, priority_reasons, priority_score)
+
+
+def pitchbook_browser_is_available(config: AppConfig) -> bool:
+    if not config.pitchbook_enabled or not config.pitchbook_preflight_enabled:
+        return True
+    cdp_url = _read_pitchbook_cdp_url(config.pitchbook_config_path)
+    try:
+        with urlopen(f"{cdp_url.rstrip('/')}/json/version", timeout=2) as response:
+            return response.status < 400
+    except Exception:
+        return False
+
+
+def _read_pitchbook_cdp_url(config_path: Path) -> str:
+    try:
+        payload = json.loads(config_path.read_text(encoding="utf-8"))
+    except Exception:
+        return "http://127.0.0.1:9222"
+    return str(payload.get("cdp_url") or "http://127.0.0.1:9222")
 
 
 def compute_uncertainty_reasons(
@@ -365,6 +395,8 @@ def apply_pitchbook_targeted_refresh(
     lookup: PitchBookLookupResult,
 ) -> ClassificationDecision:
     if not lookup.lookup_success:
+        if not lookup.attempted:
+            return decision
         notes = list(decision.review_notes)
         notes.append(f"PitchBook lookup failed after trigger: {lookup.notes_or_errors}")
         return ClassificationDecision(

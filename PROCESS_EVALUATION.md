@@ -11,11 +11,13 @@ At a high level, each row goes through this sequence:
 3. Collect bounded evidence from the official site and a small set of public search results.
 4. Save that evidence as a reusable JSON bundle.
 5. Ask the model to classify the entity into a fixed schema.
-6. Run a QA pass to check whether the classification is actually supported by the evidence.
-7. If the row is still uncertain and important enough, trigger a secondary PitchBook lookup.
-8. Refresh only the fields PitchBook can improve confidently.
-9. Write final values, rationale, confidence, review flags, and source references back to the output spreadsheet.
-10. Append logs and metrics for later audit.
+6. If a promising row has no named commitments, run a small commitment probe and update only the commitment fields.
+7. In hybrid mode, escalate to bounded agentic evidence collection only when a relevant row remains unresolved.
+8. Run model QA according to `qa_mode`; the faster config runs QA only on riskier rows.
+9. If the row is still uncertain and important enough, optionally trigger a secondary PitchBook lookup.
+10. Refresh only the fields PitchBook can improve confidently.
+11. Write final values, rationale, confidence, review flags, and source references back to the output spreadsheet.
+12. Append logs and metrics for later audit.
 
 In practical terms, the process is designed to be conservative. It does not try to scrape the whole internet. It collects a small, explainable evidence set, classifies against a fixed taxonomy, and marks rows for review when the evidence is thin, ambiguous, or structurally inconsistent.
 
@@ -47,12 +49,15 @@ For each row, `EnrichmentPipeline.process_row()` does the following:
 1. Collect evidence with `EvidenceCollector`.
 2. Save the evidence bundle to disk.
 3. Run a preliminary classification through `ResponsesClient.classify()`.
-4. Run a separate QA pass through `ResponsesClient.qa()`.
-5. Evaluate whether the row is uncertain enough to justify PitchBook.
-6. If PitchBook succeeds, merge the new evidence and refresh specific fields.
-7. Apply deterministic post-classification rules.
-8. Build spreadsheet output values and human-review flags.
-9. Write metrics and optional debug artifacts.
+4. Run the commitment probe when the row is promising but lacks named commitments.
+5. If probe evidence was found, run `ResponsesClient.extract_commitment_update()` instead of re-running full classification.
+6. In `hybrid` mode, escalate to agentic collection only when a relevant row remains unresolved.
+7. Run the QA model only when `qa_mode` requires it.
+8. Evaluate whether the row is uncertain enough to justify PitchBook.
+9. If PitchBook succeeds, merge the new evidence and refresh specific fields.
+10. Apply deterministic post-classification rules and final review-note cleanup.
+11. Build spreadsheet output values and human-review flags.
+12. Write metrics and optional debug artifacts.
 
 This structure is strong because it separates collection, judgment, QA, and output formatting. That separation makes the workflow easier to audit and easier to extend.
 
@@ -85,6 +90,31 @@ The collector also maintains a trace, including:
 
 That trace is one of the strongest parts of the implementation because it makes the workflow inspectable instead of opaque.
 
+The workflow also supports two additional evidence modes:
+
+- `agentic`: uses the bounded retriever/interpreter loop directly for the row.
+- `hybrid`: starts with the cheaper scripted collector, then escalates to agentic collection only when the row looks relevant but remains unresolved.
+
+The recommended faster batch config uses `hybrid`. This preserves the cheaper first pass for easy rows while reserving slower model-guided evidence collection for rows where it can materially change the decision.
+
+### 3.1 Commitment probe design
+
+The commitment probe is a lightweight extra check for a specific failure mode: a row can look relevant, but the normal evidence pass may not surface named LP commitments.
+
+When triggered, the probe runs a small capped set of commitment-specific public searches, such as:
+
+- `"{Entity Name}" "committed" "Fund"`
+- `"{Entity Name}" "limited partner" "Fund"`
+- `"{Entity Name}" site:impactalpha.com "Fund"`
+
+It reviews only a capped number of results and fetches only a few high-signal pages. If it finds useful evidence, it appends those records to the same evidence bundle and updates only these fields:
+
+- `Specific LP Commitments Found`
+- `LP Commitment Evidence`
+- `Impact DDQ Signal`
+
+This keeps cost lower than re-running full classification. It also avoids pretending the workflow has built a comprehensive commitment database. The field captures commitments found in the normal evidence path plus the lightweight probe; it is not guaranteed to be exhaustive.
+
 ### 4. Why the classification layer is more than a simple LLM call
 
 The classification step is not fully free-form. The model is constrained by a JSON schema and a prompt that defines the taxonomy tightly. It is told, for example:
@@ -92,6 +122,8 @@ The classification step is not fully free-form. The model is constrained by a JS
 - not to infer LP status from generic advisory language
 - not to call something fund-of-funds unless external-manager allocation is real
 - to distinguish research relevance from Fund V fit
+- to capture named LP commitments when evidence provides them
+- to treat `Impact DDQ Signal` as a cautious signal, not proof of a formal DDQ
 - to prefer cautious values when evidence is weak
 
 That is a meaningful control improvement over unconstrained prompting. It reduces drift and makes outputs easier to compare across rows.
@@ -103,12 +135,19 @@ Still, the system does not trust the initial model decision completely. After cl
 - downgrading `High` Fund V fit if strong support is missing
 - reconciling entity type from explicit official language
 - lowering confidence when taxonomy mapping still required judgment
+- harmonizing final rationale and review notes so stale "no commitment found" language is removed when the commitment probe later found named commitments
 
 This hybrid design is one of the best parts of the process. The model provides flexible interpretation, while the deterministic rules protect against common overclaims.
 
 ### 5. QA and review logic
 
-After the first classification, the workflow runs a separate QA model pass and then local review rules.
+After classification, the workflow may run a separate QA model pass and then local review rules.
+
+The QA behavior is controlled by `qa_mode`:
+
+- `always`: run model QA for every processed row.
+- `review_only`: run model QA only when the row has higher risk or higher value, such as low confidence, unresolved role, thin evidence, a commitment-probe update, or a PitchBook-driven classification change.
+- `off`: skip model QA and rely on deterministic validation and review rules.
 
 The QA step checks whether:
 
@@ -130,12 +169,18 @@ Then `apply_review_logic()` adds hard review triggers such as:
 
 This is a strong safeguard. The pipeline is clearly optimized for conservative triage rather than pretending every row can be resolved automatically.
 
+The final `Review Notes` column is assembled after post-classification rules and targeted updates. Stale notes that conflict with final commitment evidence are filtered, and general positive rationale is kept in `Key Evidence / Rationale` rather than being repeated as review notes.
+
 ### 6. Conditional PitchBook stage
 
 PitchBook is treated as a second-pass enrichment source, not as the default starting point.
 
-The pipeline triggers it only when two conditions are both true:
+Before a run attempts any row-level PitchBook lookup, the pipeline can perform a preflight check against the local Chrome DevTools endpoint. If the authenticated browser endpoint is unavailable, PitchBook is skipped cleanly for the run instead of failing row by row.
 
+The pipeline triggers PitchBook only when all of these conditions are true:
+
+- PitchBook is enabled in config
+- the browser preflight passes, unless preflight is disabled
 - the row is uncertain
 - the row is important enough
 
@@ -160,11 +205,14 @@ This gate is a good use of expensive or harder-to-operate data sources. It avoid
 
 The refresh logic is intentionally narrow. PitchBook can improve structural identity and activity fields, but it does not take over the whole classification. That is the right constraint. Otherwise the secondary source could silently rewrite the entire row and make provenance harder to reason about.
 
+If PitchBook is not triggered or not attempted because preflight failed, the output should not include a generic PitchBook failure note. Failure notes are reserved for rows where a lookup was actually attempted and failed.
+
 ### 7. Main strengths of the process
 
 - The pipeline is modular. Evidence collection, classification, QA, output building, and PitchBook handling are distinct layers.
 - The evidence bundle is a durable artifact. That makes reruns and debugging much easier.
 - The process is bounded. Search and page fetch behavior have explicit caps, which helps cost and runtime control.
+- The fast-balanced mode reduces latency by using a cheap first pass, selective QA, targeted commitment updates, and PitchBook preflight.
 - The system is conservative by design. It prefers review flags over false certainty.
 - The taxonomy is reinforced twice: once by prompt/schema constraints and again by deterministic reconciliation.
 - Metrics and debug artifacts are first-class outputs, which is useful for pilot evaluation and later tuning.
@@ -174,6 +222,7 @@ The refresh logic is intentionally narrow. PitchBook can improve structural iden
 - Canonical website resolution is still fragile for generic names, holding companies, or organizations with multiple web surfaces.
 - Public-web evidence can easily overrepresent marketing language and underrepresent real allocator structure.
 - The supporting search layer is model-mediated, so search results may vary across runs even with the same row.
+- The commitment probe is useful but incomplete by design; missing commitments should not be read as proof that no commitments exist.
 - Classification quality is highly dependent on evidence quality. If official pages are sparse or poorly structured, later stages inherit that weakness.
 - Some taxonomy judgments remain inherently subjective, especially around borderline LP, adviser, multi-manager, and GP cases.
 - PitchBook adds useful precision, but only for a narrow field set, so major ambiguity can still remain after enrichment.
@@ -186,6 +235,7 @@ This workflow is well suited for:
 - producing an auditable shortlist with evidence and rationale
 - separating easy rows from ambiguous rows that need human review
 - measuring cost, latency, and failure modes across a pilot batch
+- preserving concrete named LP commitments when they are found without paying for a full commitment database workflow
 
 It is less suited for:
 
@@ -380,7 +430,7 @@ How to read it:
 ### Specific LP Commitments Found
 
 What it means:
-Named external fund or vehicle commitments found during the normal evidence pass.
+Named external fund or vehicle commitments found during the normal evidence pass or the lightweight commitment probe.
 
 Possible values:
 - A semicolon-separated list such as `ArcTern Ventures Fund III; 2150 Urban Tech Fund II`
@@ -388,7 +438,7 @@ Possible values:
 - `Unclear`
 
 How to read it:
-This is a lightweight captured-evidence field, not an exhaustive LP portfolio database. It should preserve every concrete named commitment found in ordinary evidence collection, especially when the row is being recommended as relevant. It should not abbreviate found commitments with `+ more`.
+This is a lightweight captured-evidence field, not an exhaustive LP portfolio database. It should preserve every concrete named commitment found in ordinary evidence collection or the probe, especially when the row is being recommended as relevant. It should not abbreviate found commitments with `+ more`.
 
 ### LP Commitment Evidence
 
@@ -440,7 +490,7 @@ Possible values:
 - A formatted multi-line text block summarizing the rationale for the main classification fields
 
 How to read it:
-This is the row-level explanation layer. It is meant to make the structured outputs understandable without reopening the evidence JSON immediately.
+This is the row-level explanation layer. It is meant to make the structured outputs understandable without reopening the evidence JSON immediately. If a targeted commitment update changes the commitment evidence, the final rationale is harmonized so it does not keep stale "no commitment evidence" language.
 
 ### AI Confidence
 
@@ -501,11 +551,11 @@ How to read it:
 ### Review Notes
 
 What it means:
-The reasons the workflow thinks the row needs caution or review.
+The reasons the workflow thinks the row needs caution or review, plus selected deterministic reconciliation notes.
 
 Possible values:
 - A pipe-separated list of notes such as weak evidence, unresolved role, confidence downgrades, or source-resolution issues
 - Blank if no extra caution notes were generated
 
 How to read it:
-This is the best quick diagnostic field for understanding why a row may still be uncertain even if the main columns are filled.
+This is the best quick diagnostic field for understanding why a row may still be uncertain even if the main columns are filled. It is assembled after final post-processing, so stale notes that conflict with final commitment evidence are filtered out.

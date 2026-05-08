@@ -160,8 +160,11 @@ class AppConfig:
     max_pages_fetched_total: int = 8
     agentic_print_progress: bool = True
     agentic_persist_progress: bool = True
+    qa_mode: str = "always"
     pricing_usd_per_1m_tokens: dict[str, dict[str, float]] = field(default_factory=dict)
     pitchbook_enabled: bool = False
+    pitchbook_preflight_enabled: bool = True
+    pitchbook_browser_available: bool = True
     pitchbook_metrics_path: Path = Path("data/output/pitchbook_metrics.csv")
     pitchbook_script_path: Path = Path("trials/authenticated_browser/pitchbook_search_trial.py")
     pitchbook_config_path: Path = Path("trials/authenticated_browser/config.json")
@@ -175,3 +178,5 @@ class AppConfig:
     commitment_probe_max_queries: int = 3
     commitment_probe_max_results_per_query: int = 3
     commitment_probe_max_fetches: int = 2
+    agentic_escalation_enabled: bool = True
+    agentic_escalation_only_if_relevant: bool = True
