@@ -2,6 +2,7 @@
 .uv-cache/
 .uv-python/
 .venv/
+.venv-runner/
 venv/
 __pycache__/
 *.py[cod]

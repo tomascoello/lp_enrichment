@@ -148,6 +148,7 @@ class AppConfig:
     max_evidence_items: int = 8
     dry_run: bool = False
     refresh_evidence: bool = False
+    continue_on_error: bool = False
     use_mock_llm: bool = False
     evidence_mode: str = "scripted"
     source_settings: dict[str, Any] = field(default_factory=dict)

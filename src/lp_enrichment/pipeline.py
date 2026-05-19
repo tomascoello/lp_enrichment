@@ -12,7 +12,7 @@ from .evidence_store import save_evidence_bundle
 from .io_master import SpreadsheetData, load_master_spreadsheet, write_enriched_rows
 from .llm import ResponsesClient
 from .metrics import RowMetricsTracker, append_metrics_row, append_pitchbook_metrics_row
-from .models import EnrichedRow, EvidenceBundle, MasterRow, ClassificationDecision, QAResult
+from .models import EnrichedRow, EvidenceBundle, MasterRow, ClassificationDecision, QAResult, PitchBookLookupResult
 from .pitchbook import apply_pitchbook_targeted_refresh, merge_pitchbook_evidence, maybe_run_pitchbook_lookup, pitchbook_browser_is_available
 from .utils import ensure_parent, slugify
 
@@ -51,6 +51,7 @@ class EnrichmentPipeline:
             try:
                 result, debug_payload, pitchbook_lookup = self.process_row(row, tracker)
             except Exception as exc:
+                error_message = str(exc)
                 append_metrics_row(
                     self.config.metrics_path,
                     tracker.finish(
@@ -59,10 +60,13 @@ class EnrichmentPipeline:
                         search_rounds=0,
                         success=False,
                         human_review_recommended=None,
-                        notes_or_errors=str(exc),
+                        notes_or_errors=error_message,
                     ),
                 )
-                raise
+                if not self.config.continue_on_error:
+                    raise
+                print(f"Row failed but continue_on_error is enabled: {row.entity_name}: {error_message}")
+                result, debug_payload, pitchbook_lookup = self._error_result(row, error_message)
             enriched_rows.append(result)
             debug_records.append(debug_payload)
             append_pitchbook_metrics_row(
@@ -116,6 +120,7 @@ class EnrichmentPipeline:
             try:
                 bundle = self.evidence_collector.collect(row, metrics_tracker=tracker)
             except Exception as exc:
+                error_message = str(exc)
                 append_metrics_row(
                     self.config.metrics_path,
                     tracker.finish(
@@ -124,10 +129,13 @@ class EnrichmentPipeline:
                         search_rounds=0,
                         success=False,
                         human_review_recommended=None,
-                        notes_or_errors=str(exc),
+                        notes_or_errors=error_message,
                     ),
                 )
-                raise
+                if not self.config.continue_on_error:
+                    raise
+                print(f"Evidence collection failed but continue_on_error is enabled: {row.entity_name}: {error_message}")
+                continue
             bundles.append(bundle)
             trace = bundle.trace or {}
             append_metrics_row(
@@ -335,6 +343,62 @@ class EnrichmentPipeline:
         self.config.pitchbook_browser_available = pitchbook_browser_is_available(self.config)
         if not self.config.pitchbook_browser_available:
             print("PitchBook skipped for this run: browser endpoint unavailable.")
+
+    def _error_result(self, row: MasterRow, error_message: str) -> tuple[EnrichedRow, dict[str, object], PitchBookLookupResult]:
+        processed_at = datetime.now(timezone.utc).isoformat()
+        evidence_path = Path(self.config.evidence_dir) / f"{slugify(row.entity_name)}-error.json"
+        error_payload = {
+            "row_index": row.row_index,
+            "entity_name": row.entity_name,
+            "processed_at": processed_at,
+            "error": error_message,
+            "raw": row.raw,
+        }
+        ensure_parent(evidence_path)
+        evidence_path.write_text(json.dumps(error_payload, indent=2), encoding="utf-8")
+        values = {
+            "Entity Name": row.entity_name,
+            "Website": row.website,
+            "Entity Type": "Unclear",
+            "LP / Adviser Role": "Not Clear",
+            "Business Status": "Unclear",
+            "Impact Orientation": "Unclear",
+            "Deployment Status": "Unclear",
+            "Discretionary Capital Role": "Unclear",
+            "Research Relevance": "Unclear",
+            "Fund V Fit": "Too Early to Tell",
+            "Specific LP Commitments Found": "Unclear",
+            "LP Commitment Evidence": "Unclear",
+            "Impact DDQ Signal": "Unclear",
+            "Sources": "",
+            "Key Evidence / Rationale": f"* Processing Error: {error_message}",
+            "AI Confidence": "Low",
+            "Notes": row.notes,
+            "Processed At": processed_at,
+            "Evidence File": str(evidence_path),
+        }
+        review_notes = [f"Processing failed: {error_message}"]
+        enriched = EnrichedRow(
+            row_index=row.row_index,
+            values=values,
+            human_review_recommended=True,
+            review_notes=review_notes,
+            evidence_path=evidence_path,
+        )
+        debug_payload = {
+            "row_index": row.row_index,
+            "entity_name": row.entity_name,
+            "error": error_message,
+            "output_values": values,
+            "evidence": {"trace": {"stopping_reason": "error"}, "error": error_message},
+        }
+        lookup = PitchBookLookupResult(
+            attempted=False,
+            triggered=False,
+            status="row_error",
+            notes_or_errors=error_message,
+        )
+        return enriched, debug_payload, lookup
 
     def _select_rows(self, rows: list[MasterRow]) -> list[MasterRow]:
         entity_name = self.runtime_filters.get("entity_name")

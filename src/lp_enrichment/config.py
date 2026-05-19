@@ -53,6 +53,7 @@ def load_config(
         max_evidence_items=int(data.get("max_evidence_items", 8)),
         dry_run=dry_run,
         refresh_evidence=refresh_evidence,
+        continue_on_error=bool(data.get("continue_on_error", False)),
         use_mock_llm=use_mock_llm,
         evidence_mode=str(data.get("evidence_mode", "scripted")),
         source_settings=data.get("sources", {}),

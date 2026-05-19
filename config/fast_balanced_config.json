@@ -13,6 +13,7 @@
   "ranking_model": "gpt-4.1-mini",
   "evidence_mode": "hybrid",
   "qa_mode": "review_only",
+  "continue_on_error": true,
   "max_evidence_items": 8,
   "max_official_pages": 6,
   "max_search_results": 5,
@@ -26,14 +27,14 @@
   "use_mock_llm": false,
   "pricing_usd_per_1m_tokens": {
     "gpt-4.1-mini": {
-      "input": 0.0,
-      "cached_input": 0.0,
-      "output": 0.0
+      "input": 0.40,
+      "cached_input": 0.10,
+      "output": 1.60
     },
     "gpt-5.4-mini": {
-      "input": 0.0,
-      "cached_input": 0.0,
-      "output": 0.0
+      "input": 0.75,
+      "cached_input": 0.075,
+      "output": 4.50
     }
   },
   "sources": {},

@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from lp_enrichment.models import AppConfig, ClassificationDecision, EvidenceBundle, EvidenceRecord
+from lp_enrichment.io_master import SpreadsheetData
+from lp_enrichment.models import AppConfig, ClassificationDecision, EnrichedRow, EvidenceBundle, EvidenceRecord, MasterRow, PitchBookLookupResult
 from lp_enrichment.pipeline import EnrichmentPipeline
 
 
@@ -108,6 +110,55 @@ class FastBalancedGateTests(unittest.TestCase):
     def test_hybrid_agentic_skips_clean_low_fit_rows(self) -> None:
         pipeline = _pipeline()
         self.assertFalse(pipeline._should_escalate_agentic(_bundle(), _decision()))
+
+    def test_run_continues_after_row_error_when_enabled(self) -> None:
+        config = AppConfig(
+            input_path=Path("in.csv"),
+            output_path=Path("out.csv"),
+            evidence_dir=Path("data/evidence"),
+            log_dir=Path("logs"),
+            metrics_path=Path("data/output/run_metrics.csv"),
+            continue_on_error=True,
+            use_mock_llm=True,
+        )
+        pipeline = object.__new__(EnrichmentPipeline)
+        pipeline.config = config
+        pipeline.runtime_filters = {}
+        pipeline.spreadsheet = None
+        rows = [
+            MasterRow(row_index=0, entity_name="Broken Row", raw={"LP Name": "Broken Row"}),
+            MasterRow(row_index=1, entity_name="Good Row", raw={"LP Name": "Good Row"}),
+        ]
+        spreadsheet = SpreadsheetData(path=Path("in.csv"), kind="csv", rows=rows, fieldnames=["LP Name"])
+        error_row = EnrichedRow(
+            row_index=0,
+            values={"Entity Name": "Broken Row"},
+            human_review_recommended=True,
+            review_notes=["Processing failed: timeout"],
+            evidence_path=Path("data/evidence/broken-row-error.json"),
+        )
+        good_row = EnrichedRow(
+            row_index=1,
+            values={"Entity Name": "Good Row"},
+            human_review_recommended=False,
+            review_notes=[],
+            evidence_path=Path("data/evidence/good-row.json"),
+        )
+
+        with (
+            patch("lp_enrichment.pipeline.load_master_spreadsheet", return_value=spreadsheet),
+            patch.object(pipeline, "_preflight_pitchbook"),
+            patch.object(pipeline, "process_row", side_effect=[RuntimeError("timeout"), (good_row, {"evidence": {"trace": {}}}, PitchBookLookupResult(attempted=False, triggered=False))]),
+            patch.object(pipeline, "_error_result", return_value=(error_row, {"evidence": {"trace": {"stopping_reason": "error"}}}, PitchBookLookupResult(attempted=False, triggered=False, status="row_error"))),
+            patch("lp_enrichment.pipeline.append_metrics_row"),
+            patch("lp_enrichment.pipeline.append_pitchbook_metrics_row"),
+            patch("lp_enrichment.pipeline.write_enriched_rows", return_value=Path("out.csv")),
+            patch.object(pipeline, "_append_run_log"),
+        ):
+            summary = pipeline.run()
+
+        self.assertEqual(summary["processed_count"], 2)
+        self.assertEqual(summary["rows"], [0, 1])
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@ This repo now contains a row-by-row LP enrichment workflow aligned to `AGENTS.md
 
 The implementation starts with public-web evidence. It can optionally attach to a manually authenticated browser session for a narrow PitchBook stage, but it does not automate paid logins. The source layer is intentionally modular so additional collectors can be added later.
 
+For non-technical transfer and operation instructions, see [TRANSFER_README.md](TRANSFER_README.md).
+
 ## Repo Structure
 
 ```text
@@ -125,6 +127,7 @@ Key settings:
 - `evidence_model`: Responses API model used by the bounded agentic evidence collector
 - `evidence_mode`: `scripted`, `agentic`, or `hybrid`
 - `qa_mode`: `always`, `review_only`, or `off`; `review_only` runs model QA only on riskier rows
+- `continue_on_error`: when `true`, row-level failures are written to metrics/output and the batch continues
 - `max_official_pages`: same-domain pages to fetch from the canonical site
 - `max_search_results`: constrained public search hits to review
 - `max_search_rounds`: bounded number of agentic search rounds
@@ -163,6 +166,7 @@ Recommended faster batch mode:
 
 - Use [config/fast_balanced_config.json](/C:/Users/tomas/Documents/4.%20Haas/1.%20School/2.%20Spring%202026/5.%20Haas%20Study%20-%20Third%20Sphere/lp_search_workflow/config/fast_balanced_config.json) for larger runs.
 - It uses `evidence_mode: "hybrid"` and `qa_mode: "review_only"`.
+- It sets `continue_on_error: true` so one timeout does not stop the pilot batch.
 - The cheap scripted pass runs first; full agentic evidence collection is reserved for relevant unresolved rows.
 - The commitment probe still runs for promising rows with missing commitments.
 - PitchBook preflight avoids repeated per-row failures when the browser endpoint is unavailable.
@@ -238,6 +242,8 @@ python main.py process --config config/fast_balanced_config.json --row-index 369
 - Evidence cache: `evidence_dir` from the config
 - Run logs: `log_dir` from the config
 - Run metrics: [data/output/run_metrics.csv](/C:/Users/tomas/Documents/4.%20Haas/1.%20School/2.%20Spring%202026/5.%20Haas%20Study%20-%20Third%20Sphere/lp_search_workflow/data/output/run_metrics.csv)
+
+If `continue_on_error` is enabled and a row fails, the row is still written to the output with `Human Review Recommended = TRUE`, `AI Confidence = Low`, a `Processing failed: ...` review note, and an error artifact under `evidence_dir`. The metrics CSV records `success = FALSE`, `stopping_reason = error`, runtime, token usage collected before the failure, and the error message.
 
 Useful variants:
 

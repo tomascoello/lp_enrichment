@@ -43,7 +43,7 @@
     "max_fetches": 2
   },
   "pitchbook": {
-    "enabled": false,
+    "enabled": true,
     "metrics_path": "data/output/pitchbook_metrics.csv",
     "script_path": "trials/authenticated_browser/pitchbook_search_trial.py",
     "config_path": "trials/authenticated_browser/config.json",

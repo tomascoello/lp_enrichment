@@ -21,6 +21,8 @@ At a high level, each row goes through this sequence:
 
 In practical terms, the process is designed to be conservative. It does not try to scrape the whole internet. It collects a small, explainable evidence set, classifies against a fixed taxonomy, and marks rows for review when the evidence is thin, ambiguous, or structurally inconsistent.
 
+For pilot batches, `continue_on_error` can be enabled. In that mode, a row-level timeout or API failure is recorded as a failed row in metrics and output, then the workflow continues to the next row.
+
 ## Detailed Evaluation
 
 ### 1. What the process is trying to do
@@ -60,6 +62,15 @@ For each row, `EnrichmentPipeline.process_row()` does the following:
 12. Write metrics and optional debug artifacts.
 
 This structure is strong because it separates collection, judgment, QA, and output formatting. That separation makes the workflow easier to audit and easier to extend.
+
+If a row raises an exception and `continue_on_error` is enabled, the pipeline writes:
+
+- a metrics row with `success = FALSE`, `stopping_reason = error`, runtime, token usage captured before the failure, and the error message
+- an output row marked `Human Review Recommended = TRUE` and `AI Confidence = Low`
+- an error artifact in the evidence directory
+- a PitchBook metrics row with `pitchbook_status = row_error`
+
+That makes failed rows visible in the same cost/runtime analysis instead of silently disappearing or stopping the batch.
 
 ### 3. Evidence collection design
 
@@ -213,6 +224,7 @@ If PitchBook is not triggered or not attempted because preflight failed, the out
 - The evidence bundle is a durable artifact. That makes reruns and debugging much easier.
 - The process is bounded. Search and page fetch behavior have explicit caps, which helps cost and runtime control.
 - The fast-balanced mode reduces latency by using a cheap first pass, selective QA, targeted commitment updates, and PitchBook preflight.
+- Batch pilots can continue past row-level failures while preserving failed-row metrics for cost and reliability analysis.
 - The system is conservative by design. It prefers review flags over false certainty.
 - The taxonomy is reinforced twice: once by prompt/schema constraints and again by deterministic reconciliation.
 - Metrics and debug artifacts are first-class outputs, which is useful for pilot evaluation and later tuning.
